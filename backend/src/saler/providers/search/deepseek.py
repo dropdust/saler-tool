@@ -60,9 +60,12 @@ class DeepSeekSearchProvider:
         timeout_s: float = 30,
     ) -> list[SearchItem]:
         client = self._client_for(timeout_s)
+        effective_query = query
+        if lang and "lang:" not in query:
+            effective_query = f"{query} lang:{lang}"
         body: dict[str, Any] = {
-            "query": query,
-            "count": max(1, count),
+            "query": effective_query,
+            "count": max(1, min(count, 50)),
             "need_content": False,
         }
         data = request_json(
@@ -81,7 +84,7 @@ class DeepSeekSearchProvider:
             SearchItem(
                 title=item.get("title", ""),
                 url=item.get("url", ""),
-                snippet=item.get("snippet", ""),
+                snippet=item.get("snippet") or item.get("summary") or "",
             )
             for item in (data.get("results") or [])
             if item.get("url")

@@ -138,3 +138,43 @@ class TestErrorMapping:
         with pytest.raises(ProviderError) as excinfo:
             provider().search(query="x", count=1)
         assert excinfo.value.kind == "timeout"
+
+
+class TestResultQuality:
+    """T315：条数上限、摘要兜底与语言参数（US3 FR-009/FR-006/FR-012）。"""
+
+    @respx.mock
+    def test_count_caps_at_50(self):
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json={"results": []}))
+        provider().search(query="x", count=80)
+        body = json.loads(route.calls[0].request.content)
+        assert body["count"] == 50
+
+    @respx.mock
+    def test_snippet_falls_back_to_summary(self):
+        respx.post(URL).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {"title": "A", "url": "https://a.example/", "snippet": "", "summary": "长摘要"}
+                    ]
+                },
+            )
+        )
+        items = provider().search(query="x", count=1)
+        assert items[0].snippet == "长摘要"
+
+    @respx.mock
+    def test_lang_appends_when_missing(self):
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json={"results": []}))
+        provider().search(query="紧固件 供应商", count=1, lang="zh")
+        body = json.loads(route.calls[0].request.content)
+        assert body["query"] == "紧固件 供应商 lang:zh"
+
+    @respx.mock
+    def test_lang_not_duplicated_when_query_already_has_it(self):
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json={"results": []}))
+        provider().search(query="site:example.com lang:en", count=1, lang="zh")
+        body = json.loads(route.calls[0].request.content)
+        assert body["query"] == "site:example.com lang:en"

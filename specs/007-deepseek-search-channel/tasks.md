@@ -98,11 +98,11 @@ description: "Task list for 新增 DeepSeek 搜索检索渠道"
 
 ### Tests for User Story 3 ⚠️（先写，确认失败）
 
-- [ ] T315 [P] [US3] 结果质量契约测试（红）：扩展 `backend/tests/contract/test_search_deepseek.py`——① `count=80` 时请求体 `count=50`（data-model.md §4：1–50，超出截断）；② 首条 `snippet=""` 且 `summary="长摘要"` 时 `SearchItem.snippet == "长摘要"`；③ 两条结果顺序与响应一致；④ `results: []` 返回 `[]`；⑤ `query="site:example.com lang:zh after:2026"` 原样发送；⑥ `search(query="x", lang="zh")` 在查询后追加 `lang:zh`（前加一个空格），查询已含 `lang:` 时不重复（FR-006~FR-012 / contract §2/§3）→ ①②⑥ 确认失败
+- [X] T315 [P] [US3] 结果质量契约测试（红）：扩展 `backend/tests/contract/test_search_deepseek.py`——① `count=80` 时请求体 `count=50`（data-model.md §4：1–50，超出截断）；② 首条 `snippet=""` 且 `summary="长摘要"` 时 `SearchItem.snippet == "长摘要"`；③ 两条结果顺序与响应一致；④ `results: []` 返回 `[]`；⑤ `query="site:example.com lang:zh after:2026"` 原样发送；⑥ `search(query="x", lang="zh")` 在查询后追加 `lang:zh`（前加一个空格），查询已含 `lang:` 时不重复（FR-006~FR-012 / contract §2/§3）→ **①②⑥ 确认失败 → T316 转绿（21 passed）**
 
 ### Implementation for User Story 3
 
-- [ ] T316 [US3] 结果质量实现（转绿 T315）：`backend/src/saler/providers/search/deepseek.py`——`count = max(1, min(count, 50))`；`snippet = item.get("snippet") or item.get("summary") or ""`；`results or []` 保证空数组安全；若 `lang` 提供且查询不含 `lang:`，在查询后追加 `lang:<code>`（前加一个空格；`country` 忽略）；保持 `results[]` 原序、无 `url` 条目丢弃（contract §2/§3 / research R2）→ T315 全绿
+- [X] T316 [US3] 结果质量实现（转绿 T315）：`backend/src/saler/providers/search/deepseek.py`——`count = max(1, min(count, 50))`；`snippet = item.get("snippet") or item.get("summary") or ""`；`results or []` 保证空数组安全；若 `lang` 提供且查询不含 `lang:`，在查询后追加 `lang:<code>`（前加一个空格；`country` 忽略）；保持 `results[]` 原序、无 `url` 条目丢弃（contract §2/§3 / research R2）→ **T315 全绿（21 passed）**
 - [ ] T317 [US3] 验收（[quickstart.md](quickstart.md) V1/V4）：运行 T306/T315 离线契约与 V4 故障转移/空结果场景，核对"查询语法原样""摘要兜底""条数截断""合法空结果不切换"；勾注 quickstart V1/V4（SC-005/SC-007）
 
 **Checkpoint**: US3 完成——检索语法与结果质量与既有渠道对齐
