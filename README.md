@@ -71,8 +71,8 @@ cd backend && uv run python -m saler.services.purge_crawl_results --job-id <id> 
 ## 测试与静态检查
 
 ```bash
-cd backend  && uv run pytest -q && uv run ruff check src tests   # 当前基线：369 passed
-cd frontend && pnpm test && pnpm lint                            # 当前基线：125 passed
+cd backend  && uv run pytest -q && uv run ruff check src tests   # 当前基线：565 passed
+cd frontend && pnpm test && pnpm lint                            # 当前基线：298 passed
 ```
 
 测试分层：领域逻辑单元测试、假 Provider 契约测试（四类假适配器，全离线）、临时数据目录集成测试；前端 vitest。
