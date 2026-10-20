@@ -133,6 +133,34 @@ async def test_sse_snapshot_interrupted_emits_error_interrupted(engine, session_
     assert "中断" in payloads[-1]["message"]
 
 
+async def test_sse_snapshot_includes_checkpoint_resumable(engine, session_factory):
+    """008 契约 §1：SSE 快照与列表/详情同源输出可继续能力。"""
+    events, payloads = await _stream_terminal(engine, session_factory, "crawl", "interrupted")
+    assert events[0] == "progress"
+    assert payloads[0]["snapshot"]["checkpoint_resumable"] is True
+
+
+# ---------- 008 可继续能力字段（契约 §1） ----------
+
+
+def test_job_payload_includes_checkpoint_resumable(client, session_factory):
+    (job_id,) = _seed_jobs(session_factory, [("crawl", "interrupted")])
+    detail = client.get(f"/api/v1/jobs/{job_id}").json()
+    assert detail["checkpoint_resumable"] is True
+
+    listed = client.get("/api/v1/jobs", params={"status": "interrupted"}).json()["items"]
+    assert listed[0]["checkpoint_resumable"] is True
+
+
+def test_checkpoint_resumable_false_for_completed_and_non_crawl(client, session_factory):
+    (crawl_completed,) = _seed_jobs(session_factory, [("crawl", "completed")])
+    (backup_interrupted,) = _seed_jobs(session_factory, [("backup", "interrupted")])
+    assert client.get(f"/api/v1/jobs/{crawl_completed}").json()["checkpoint_resumable"] is False
+    assert (
+        client.get(f"/api/v1/jobs/{backup_interrupted}").json()["checkpoint_resumable"] is False
+    )
+
+
 # ---------- interrupted 为终态：控制操作一律 409 ----------
 
 

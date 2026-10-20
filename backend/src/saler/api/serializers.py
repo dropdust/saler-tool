@@ -30,9 +30,13 @@ def job_to_dict(job) -> dict[str, Any]:
         "created_at": iso(job.created_at),
         "started_at": iso(job.started_at),
         "finished_at": iso(job.finished_at),
-        # 任务能力（目录派生，契约 §4）：前端据此渲染暂停/重跑按钮
+        # 任务能力（目录派生，契约 §4）：前端据此渲染暂停/重跑/继续按钮
         "can_pause": type_meta.pausable,
         "rerunnable": type_meta.rerunnable,
+        # 008 断点续跑：仅"可继续类型 + 已中断/失败"给出继续入口；
+        # 端点仍会校验明细/范围/前置条件，细粒度 409 由 continue 返回。
+        "checkpoint_resumable": type_meta.continuable
+        and job.status in ("interrupted", "failed"),
     }
 
 
