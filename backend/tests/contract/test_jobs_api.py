@@ -468,3 +468,20 @@ def test_continue_missing_checkpoint_409(client, session_factory):
     assert resp.status_code == 409
     assert resp.json()["code"] == "checkpoint_missing"
     assert "断点信息已丢失" in resp.json()["message"]
+
+
+def test_continue_with_no_remaining_work_completes(client, session_factory):
+    """US4：没有剩余工作（种子已完成、无待抓域名）时续跑立即完成。"""
+    with session_factory() as db:
+        seed = make_seeds(db, 1, batch="no-work")[0]
+        seed.status = "done"
+        db.commit()
+        job, detail = make_crawl_job(db, seed_ids=[seed.id])
+        interrupt_crawl(session_factory, job.id, detail.id)
+        job_id, detail_id = job.id, detail.id
+
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+
+    assert resp.status_code == 202, resp.text
+    assert wait_job(client, job_id)["status"] == "completed"
+    assert client.get(f"/api/v1/crawl/jobs/{detail_id}").json()["status"] == "completed"
