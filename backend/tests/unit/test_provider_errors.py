@@ -17,3 +17,21 @@ class TestParseKind:
     def test_str_kind_coerced_to_enum(self):
         err = ProviderError("parse", "条目结构不可读")
         assert err.kind is ErrorKind.PARSE
+
+
+class TestInvalidRequestKind:
+    """T304：请求不合法（400/413 等）必须与密钥/网络区分，且不可重试。"""
+
+    def test_invalid_request_kind_value(self):
+        assert ErrorKind.INVALID_REQUEST == "invalid_request"
+
+    def test_invalid_request_not_retryable(self):
+        assert ErrorKind.INVALID_REQUEST not in RETRYABLE_KINDS
+        err = ProviderError(
+            ErrorKind.INVALID_REQUEST, "查询超过 128 字符", provider="deepseek"
+        )
+        assert err.retryable is False
+
+    def test_str_kind_coerced_to_enum(self):
+        err = ProviderError("invalid_request", "请求体不合法")
+        assert err.kind is ErrorKind.INVALID_REQUEST

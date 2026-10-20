@@ -42,7 +42,7 @@ description: "Task list for 新增 DeepSeek 搜索检索渠道"
 
 **⚠️ CRITICAL**: 本阶段完成前，任何用户故事不得开始
 
-- [ ] T304 [P] 错误类别扩展（红→绿）：`backend/src/saler/providers/errors.py` 增 `INVALID_REQUEST = "invalid_request"`（注释：请求不合法——查询为空/超长、字段非法、请求体过大；**不可重试**）；扩展 `backend/tests/unit/test_provider_errors.py`——枚举值正确、`RETRYABLE_KINDS` 不含 `invalid_request`、`ProviderError(kind="invalid_request")` 可构造且 `retryable=False`（data-model.md §3 / contract §4）→ 确认失败后转绿
+- [X] T304 [P] 错误类别扩展（红→绿）：`backend/src/saler/providers/errors.py` 增 `INVALID_REQUEST = "invalid_request"`（注释：请求不合法——查询为空/超长、字段非法、请求体过大；**不可重试**）；扩展 `backend/tests/unit/test_provider_errors.py`——枚举值正确、`RETRYABLE_KINDS` 不含 `invalid_request`、`ProviderError(kind="invalid_request")` 可构造且 `retryable=False`（data-model.md §3 / contract §4）→ **3 项红→绿（6 passed）**
 - [ ] T305 [P] 状态映射覆盖能力（红→绿）：`backend/src/saler/providers/search/_common.py` 为 `map_http_error` 与 `request_json` 增**可选** `status_map: dict[int, ErrorKind] | None = None`——先查覆盖表、再走既有映射；缺省 `None` 时既有渠道行为完全不变；扩展 `backend/tests/unit/test_search_common.py`——`status_map={400: INVALID_REQUEST, 408: TIMEOUT, 504: TIMEOUT}` 时对应归类、`status_map=None` 时 400 仍归 `auth`/429 仍归 `rate_limit`（向后兼容锁定）→ 确认失败后转绿
 
 **Checkpoint**: 基座就绪——`invalid_request` 值域与可覆盖状态映射可用，US1/US2 可开始
