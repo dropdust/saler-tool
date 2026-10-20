@@ -648,6 +648,32 @@ describe('jobCenter store · continue（008 断点续跑）', () => {
     expect(store.activeJobs[41]).toBeUndefined()
   })
 
+  it('守卫失败：保留服务端 code/message 原样，供「下一步」展示（T344）', async () => {
+    const store = await freshStore()
+    const rejection = Object.assign(new Error('原任务的断点信息已丢失，无法继续；请重新发起挖掘'), {
+      code: 'checkpoint_missing',
+    })
+    mockedApi.post.mockRejectedValue(rejection)
+
+    await expect(store.continueJob(41)).rejects.toBe(rejection)
+    expect(store.resumeFailures[41]).toEqual({
+      code: 'checkpoint_missing',
+      message: '原任务的断点信息已丢失，无法继续；请重新发起挖掘',
+    })
+    expect(store.activeJobs[41]).toBeUndefined()
+  })
+
+  it('成功后清除该任务旧的续跑拒绝提示', async () => {
+    const store = await freshStore()
+    store.resumeFailures = { 41: { code: 'already_running', message: '任务已在执行中' } }
+    mockedApi.post.mockResolvedValue({ job_id: 41, crawl_job_id: 1 })
+    mockedApi.get.mockResolvedValue(jobRow({ id: 41, status: 'running' }))
+
+    await store.continueJob(41)
+
+    expect(store.resumeFailures[41]).toBeUndefined()
+  })
+
   it('成功后从可继续/最近组移除并登记为活跃', async () => {
     const store = await freshStore()
     store.resumableJobs = [
@@ -701,6 +727,42 @@ describe('jobCenter store · continue（008 断点续跑）', () => {
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({ title: '客户线索挖掘', type: 'success' }),
     )
+  })
+})
+
+describe('jobCenter store · resumeGuidance（008 T344）', () => {
+  it.each([
+    [
+      'checkpoint_missing',
+      '原任务的断点信息已丢失，无法继续；请重新发起挖掘',
+      'restart',
+      '重新发起',
+    ],
+    ['not_resumable', '任务已完成，无需继续', null, '无需操作'],
+    [
+      'not_resumable',
+      '已取消的任务不提供继续；如需重跑请使用重新运行',
+      'rerun',
+      '重新运行',
+    ],
+    ['not_resumable', '任务正在运行', 'refresh', '刷新'],
+    ['already_running', '任务已在执行中，请勿重复继续', 'refresh', '刷新'],
+    [
+      'search_not_configured',
+      '仍有待检索种子，但未配置可用检索渠道：请在「设置 → 检索渠道」中添加并启用后重试',
+      'settings',
+      '检索渠道',
+    ],
+    ['not_continuable', '该任务类型不支持断点继续；请前往相关页面重新发起', 'restart', '重新发起'],
+    ['continue_failed', '网络连接中断', null, '重新发起'],
+  ])('%s：%s → %s', async (code, message, action, nextStepIncludes) => {
+    const { resumeGuidance } = await import('../src/stores/jobCenter')
+
+    const guidance = resumeGuidance({ code, message })
+
+    expect(guidance.message).toBe(message) // 服务端文案原样保留
+    expect(guidance.action).toBe(action)
+    expect(guidance.nextStep).toContain(nextStepIncludes)
   })
 })
 

@@ -105,6 +105,11 @@
             </el-button>
             <el-button size="small" text type="primary" @click="go(job)">查看</el-button>
           </div>
+          <ResumeGuidance
+            v-if="store.resumeFailures[job.id]"
+            :failure="store.resumeFailures[job.id]"
+            @action="onResumeAction(job, $event)"
+          />
         </el-card>
 
         <h4 v-if="recentOnly.length" class="group-title">最近完成</h4>
@@ -168,6 +173,11 @@
               {{ store.checkpointSummary(job) }}
             </span>
           </div>
+          <ResumeGuidance
+            v-if="store.resumeFailures[job.id]"
+            :failure="store.resumeFailures[job.id]"
+            @action="onResumeAction(job, $event)"
+          />
         </el-card>
       </template>
     </el-drawer>
@@ -185,10 +195,11 @@ import { Loading } from '@element-plus/icons-vue'
 
 import StatusTag from './StatusTag.vue'
 import LlmCallsDrawer from './LlmCallsDrawer.vue'
+import ResumeGuidance from './ResumeGuidance.vue'
 import { isAiJobType, jobRoute } from '../../constants'
 import { confirmSameTypeLaunch } from '../../composables/useSameTypeGuard'
 import type { JobPayload } from '../../api/types'
-import { parseServerTime, useJobCenterStore } from '../../stores/jobCenter'
+import { parseServerTime, useJobCenterStore, type ResumeAction } from '../../stores/jobCenter'
 
 const store = useJobCenterStore()
 const router = useRouter()
@@ -267,12 +278,34 @@ async function rerun(job: JobPayload) {
   rerunning.value.add(job.id)
   try {
     await store.rerun(job.id)
+    store.clearResumeFailure(job.id)
     ElMessage.success('已重新运行')
   } catch {
     /* 客户端已提示（not_rerunnable / not_terminal / already_completed） */
   } finally {
     // 只防连点、不做长冷却：回执后恢复可点（失败后允许再试，成功后再重跑也是用户自觉的）
     rerunning.value.delete(job.id)
+  }
+}
+
+/** 续跑被拒后的下一步（008 T344）：重新发起/重新运行/去配置渠道/刷新状态。 */
+async function onResumeAction(job: JobPayload, action: ResumeAction) {
+  if (action === 'restart') {
+    go(job) // 挖掘任务 → 挖掘任务页，用户可再次「启动挖掘」
+    return
+  }
+  if (action === 'rerun') {
+    await rerun(job)
+    return
+  }
+  if (action === 'settings') {
+    drawerOpen.value = false
+    void router.push('/settings/search')
+    return
+  }
+  if (action === 'refresh') {
+    const detail = await store.refresh(job.id)
+    if (detail) store.clearResumeFailure(job.id)
   }
 }
 

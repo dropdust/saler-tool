@@ -71,6 +71,16 @@
         <el-table-column label="统计" min-width="260">
           <template #default="{ row }">{{ statsText(row as CrawlJobRow) }}</template>
         </el-table-column>
+        <el-table-column label="下一步" min-width="280">
+          <template #default="{ row }">
+            <ResumeGuidance
+              v-if="resumeFailure(row as CrawlJobRow)"
+              :failure="resumeFailure(row as CrawlJobRow)!"
+              @action="onResumeAction(row as CrawlJobRow, $event)"
+            />
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="创建时间" width="160">
           <template #default="{ row }">{{ (row.created_at || '').slice(0, 19).replace('T', ' ') }}</template>
         </el-table-column>
@@ -176,13 +186,17 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch as watchRef } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../../api/client'
 import { confirmSameTypeLaunch } from '../../composables/useSameTypeGuard'
-import { useJobCenterStore } from '../../stores/jobCenter'
+import { useJobCenterStore, type ResumeAction } from '../../stores/jobCenter'
 import type { CrawlJobRow, JobPayload, Paginated, Seed } from '../../api/types'
 import PageHeader from '../../components/common/PageHeader.vue'
+import ResumeGuidance from '../../components/common/ResumeGuidance.vue'
 import StatusTag from '../../components/common/StatusTag.vue'
+
+const router = useRouter()
 
 const jobs = ref<CrawlJobRow[]>([])
 const loading = ref(false)
@@ -266,9 +280,49 @@ async function continueRow(row: CrawlJobRow) {
     ElMessage.success('已继续')
     void loadJobs()
   } catch {
-    /* 客户端已提示（not_resumable / checkpoint_missing / search_not_configured） */
+    /* 服务端回执已由 api 客户端提示；code/message 存于 store.resumeFailures 供「下一步」列展示 */
   } finally {
     continuing.value.delete(job.id)
+  }
+}
+
+/** 续跑被拒后的下一步（008 T344）：重新发起/重新运行/去配置渠道/刷新状态。 */
+function resumeFailure(row: CrawlJobRow) {
+  const id = row.job?.id
+  return id === undefined ? null : (store.resumeFailures[id] ?? null)
+}
+
+const rerunning = ref(new Set<number>())
+
+async function onResumeAction(row: CrawlJobRow, action: ResumeAction) {
+  const job = row.job
+  if (!job) return
+  if (action === 'restart') {
+    void openCreate() // 在同一页重新发起挖掘（范围/参数重新选择）
+    return
+  }
+  if (action === 'rerun') {
+    if (rerunning.value.has(job.id)) return
+    rerunning.value.add(job.id)
+    try {
+      await store.rerun(job.id)
+      store.clearResumeFailure(job.id)
+      ElMessage.success('已重新运行')
+      void loadJobs()
+    } catch {
+      /* 服务端回执已由 api 客户端提示 */
+    } finally {
+      rerunning.value.delete(job.id)
+    }
+    return
+  }
+  if (action === 'settings') {
+    void router.push('/settings/search')
+    return
+  }
+  if (action === 'refresh') {
+    await loadJobs()
+    store.clearResumeFailure(job.id)
   }
 }
 

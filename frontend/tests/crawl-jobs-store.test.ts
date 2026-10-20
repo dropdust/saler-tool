@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { api } from '../src/api/client'
 import CrawlJobs from '../src/views/leads/CrawlJobs.vue'
@@ -59,8 +60,12 @@ function stubApi(detail: unknown = jobRow()) {
 }
 
 async function mountPage(): Promise<{ wrapper: VueWrapper; store: ReturnType<typeof useJobCenterStore> }> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { template: '<div />' } }],
+  })
   const wrapper = mount(CrawlJobs, {
-    global: { plugins: [ElementPlus, i18n] },
+    global: { plugins: [ElementPlus, i18n, router] },
     attachTo: document.body,
   })
   await flushPromises()

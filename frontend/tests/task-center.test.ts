@@ -57,6 +57,7 @@ function makeRouter() {
     routes: [
       { path: '/', component: { template: '<div />' } },
       { path: '/leads/jobs', component: { template: '<div />' } },
+      { path: '/settings/search', component: { template: '<div />' } },
       { path: '/content', component: { template: '<div />' } },
     ],
   })
@@ -530,6 +531,102 @@ describe('TaskCenter · 已中断与重跑（T275）', () => {
     release({ job_id: 41, crawl_job_id: 1 })
     await flushPromises()
     expect(btn.disabled).toBe(false)
+  })
+})
+
+describe('TaskCenter · 续跑失败下一步（008 T344）', () => {
+  async function openResumable(
+    failure: { code: string; message: string },
+    overrides: Record<string, unknown> = {},
+  ) {
+    const { wrapper, router, store } = await mountCenter()
+    store.resumableJobs = [
+      jobRow({
+        id: 41,
+        name: '已中断挖掘',
+        status: 'interrupted',
+        checkpoint_resumable: true,
+        finished_at: '2026-10-15T02:00:00',
+        ...overrides,
+      }) as never,
+    ]
+    store.resumeFailures = { 41: failure }
+    await wrapper.find('[data-test="task-center-trigger"]').trigger('click')
+    await vi.waitFor(() => {
+      if (!drawerEl()?.querySelector('[data-test="resumable-job"]')) {
+        throw new Error('可继续组尚未渲染')
+      }
+    })
+    const card = drawerEl().querySelector<HTMLElement>('[data-test="resumable-job"]')!
+    return { wrapper, router, store, card }
+  }
+
+  it('checkpoint_missing：原因原样展示，并提供「重新发起」（跳挖掘任务页）', async () => {
+    const message = '原任务的断点信息已丢失，无法继续；请重新发起挖掘'
+    const { router, card } = await openResumable({ code: 'checkpoint_missing', message })
+
+    const guidance = card.querySelector<HTMLElement>('[data-test="resume-guidance"]')!
+    expect(guidance.textContent).toContain(message)
+    expect(guidance.textContent).toContain('重新发起')
+    const restart = guidance.querySelector<HTMLElement>('[data-test="resume-restart"]')!
+    restart.click()
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/leads/jobs')
+  })
+
+  it('not_resumable（已取消）：「重新运行」创建新任务', async () => {
+    const { store, card } = await openResumable(
+      {
+        code: 'not_resumable',
+        message: '已取消的任务不提供继续；如需重跑请使用重新运行',
+      },
+      { status: 'cancelled' },
+    )
+    const rerun = vi.spyOn(store, 'rerun').mockResolvedValue({ job_id: 57 } as never)
+
+    card.querySelector<HTMLElement>('[data-test="resume-rerun"]')!.click()
+    await flushPromises()
+
+    expect(rerun).toHaveBeenCalledWith(41)
+  })
+
+  it('not_resumable（已完成）：只说明、不提供动作', async () => {
+    const { card } = await openResumable({
+      code: 'not_resumable',
+      message: '任务已完成，无需继续',
+    })
+
+    const guidance = card.querySelector<HTMLElement>('[data-test="resume-guidance"]')!
+    expect(guidance.textContent).toContain('无需继续')
+    expect(guidance.textContent).toContain('无需操作')
+    expect(guidance.querySelector('button')).toBeNull()
+  })
+
+  it('search_not_configured：指引到检索渠道设置', async () => {
+    const message = '仍有待检索种子，但未配置可用检索渠道：请在「设置 → 检索渠道」中添加并启用后重试'
+    const { router, card } = await openResumable({ code: 'search_not_configured', message })
+
+    expect(card.querySelector('[data-test="resume-guidance"]')?.textContent).toContain(message)
+    card.querySelector<HTMLElement>('[data-test="resume-settings"]')!.click()
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/settings/search')
+  })
+
+  it('already_running：刷新状态后清除提示（不重复续跑）', async () => {
+    const { store, card } = await openResumable({
+      code: 'already_running',
+      message: '任务已在执行中，请勿重复继续',
+    })
+    const refresh = vi
+      .spyOn(store, 'refresh')
+      .mockResolvedValue(jobRow({ id: 41, status: 'running' }) as never)
+
+    card.querySelector<HTMLElement>('[data-test="resume-refresh"]')!.click()
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledWith(41)
+    expect(store.resumeFailures[41]).toBeUndefined()
   })
 })
 

@@ -45,6 +45,60 @@ export interface JobLogLine {
   message: string
 }
 
+/** 续跑被服务端拒绝时保留的原始回执（008 FR-022/024：原因与下一步对用户可见）。 */
+export interface ResumeFailure {
+  code: string
+  message: string
+}
+
+export type ResumeAction = 'restart' | 'rerun' | 'settings' | 'refresh'
+
+export interface ResumeGuidance {
+  /** 服务端原始 message（原样展示，不改写）。 */
+  message: string
+  /** 针对该拒绝原因的可操作下一步。 */
+  nextStep: string
+  /** 页面可提供的动作；null 表示只需说明、无需操作。 */
+  action: ResumeAction | null
+}
+
+/**
+ * 把 continue 的 409 回执翻译成"原因 + 下一步"。
+ *
+ * message 始终原样保留；nextStep/action 只补充出路，不替代服务端文案。
+ * `not_resumable` 的具体状态从服务端 message 识别（completed/cancelled/running）。
+ */
+export function resumeGuidance(failure: ResumeFailure): ResumeGuidance {
+  const message = failure.message
+  switch (failure.code) {
+    case 'checkpoint_missing':
+      return { message, nextStep: '下一步：重新发起挖掘任务', action: 'restart' }
+    case 'not_continuable':
+      return { message, nextStep: '下一步：前往相关页面重新发起', action: 'restart' }
+    case 'not_resumable':
+      if (message.includes('已完成')) {
+        return { message, nextStep: '无需操作', action: null }
+      }
+      if (message.includes('已取消')) {
+        return { message, nextStep: '下一步：使用「重新运行」创建新任务', action: 'rerun' }
+      }
+      if (message.includes('正在运行')) {
+        return { message, nextStep: '下一步：稍候刷新查看最新状态', action: 'refresh' }
+      }
+      return { message, nextStep: '下一步：刷新状态后重试', action: 'refresh' }
+    case 'already_running':
+      return { message, nextStep: '下一步：稍候刷新查看最新状态', action: 'refresh' }
+    case 'search_not_configured':
+      return {
+        message,
+        nextStep: '下一步：在「设置 → 检索渠道」中添加并启用后再次继续',
+        action: 'settings',
+      }
+    default:
+      return { message, nextStep: '下一步：稍后重试，或重新发起任务', action: null }
+  }
+}
+
 // 订阅表模块级化：EventSource 不进 Pinia 响应式状态
 const subscriptions = new Map<number, EventSource>()
 // waitFor 的待决收尾表（终态在 _finalize 统一 resolve）
@@ -74,12 +128,26 @@ export function parseServerTime(value: string | null | undefined): number | null
   return Number.isNaN(timestamp) ? null : timestamp
 }
 
+/** ApiError（或任意异常）→ 可展示的续跑拒绝回执；缺失字段给保守兜底。 */
+function toResumeFailure(error: unknown): ResumeFailure {
+  const candidate = error as { code?: unknown; message?: unknown } | null
+  return {
+    code: typeof candidate?.code === 'string' && candidate.code ? candidate.code : 'continue_failed',
+    message:
+      typeof candidate?.message === 'string' && candidate.message
+        ? candidate.message
+        : '继续任务失败',
+  }
+}
+
 export const useJobCenterStore = defineStore('jobCenter', {
   state: () => ({
     activeJobs: {} as Record<number, JobPayload>,
     recentJobs: [] as JobPayload[],
     // 008：可继续的中断/失败任务（独立于最近终态 24h/20 条窗口）
     resumableJobs: [] as JobPayload[],
+    // 008 T344：continue 被拒绝时该任务的原始回执（code/message 原样保留）
+    resumeFailures: {} as Record<number, ResumeFailure>,
     logs: {} as Record<number, JobLogLine[]>,
     // 任务抽屉开合（T244 回退入口 / T242「查看任务中心」共用）
     drawerOpen: false,
@@ -105,6 +173,7 @@ export const useJobCenterStore = defineStore('jobCenter', {
       this.activeJobs = {}
       this.logs = {}
       this.resumableJobs = []
+      this.resumeFailures = {}
       const [active, recent, resumable] = await Promise.all([
         api.get<{ items: JobPayload[] }>('/jobs', {
           status: ACTIVE_STATUSES.join(','),
@@ -295,19 +364,31 @@ export const useJobCenterStore = defineStore('jobCenter', {
     /**
      * 从断点继续（008）：复用原任务记录，POST 后重新登记同一 job id（拉详情 + 订阅）。
      * 守卫失败（not_resumable/checkpoint_missing/search_not_configured/already_running）
-     * 原样抛出——服务端回执文案由 api 客户端统一提示。
+     * 原样抛出——服务端回执文案由 api 客户端统一提示；同时把 code/message 留在
+     * `resumeFailures` 供任务中心/挖掘页展示下一步（FR-022/024）。
      */
     async continueJob(
       jobId: number,
     ): Promise<{ job_id: number; crawl_job_id?: number } & Record<string, unknown>> {
-      const resp = await api.post<
-        { job_id: number; crawl_job_id?: number } & Record<string, unknown>
-      >(`/jobs/${jobId}/continue`)
-      await this.register(resp.job_id)
-      // 同一任务回到活跃组后，从可继续/最近组移除，避免三处重复展示
-      this.resumableJobs = this.resumableJobs.filter((row) => row.id !== jobId)
-      this.recentJobs = this.recentJobs.filter((row) => row.id !== jobId)
-      return resp
+      try {
+        const resp = await api.post<
+          { job_id: number; crawl_job_id?: number } & Record<string, unknown>
+        >(`/jobs/${jobId}/continue`)
+        await this.register(resp.job_id)
+        // 同一任务回到活跃组后，从可继续/最近组移除，避免三处重复展示
+        this.resumableJobs = this.resumableJobs.filter((row) => row.id !== jobId)
+        this.recentJobs = this.recentJobs.filter((row) => row.id !== jobId)
+        delete this.resumeFailures[jobId]
+        return resp
+      } catch (error) {
+        this.resumeFailures[jobId] = toResumeFailure(error)
+        throw error
+      }
+    },
+
+    /** 刷新/重试成功后清掉旧的续跑拒绝提示。 */
+    clearResumeFailure(jobId: number) {
+      delete this.resumeFailures[jobId]
     },
 
     /** 任务控制：pause/resume 以服务端回执状态落位；cancel 本地收尾（SSE 迟到经去重不重复）。 */

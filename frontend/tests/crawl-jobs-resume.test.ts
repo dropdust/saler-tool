@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 
 vi.mock('../src/api/client', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() },
@@ -78,14 +79,24 @@ function stubApi(row: unknown = crawlRow()) {
 
 async function mountPage(): Promise<{
   wrapper: VueWrapper
+  router: Router
   store: ReturnType<typeof useJobCenterStore>
 }> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div />' } },
+      { path: '/leads/jobs', component: { template: '<div />' } },
+      { path: '/settings/search', component: { template: '<div />' } },
+    ],
+  })
+  await router.push('/leads/jobs')
   const wrapper = mount(CrawlJobs, {
-    global: { plugins: [ElementPlus, i18n] },
+    global: { plugins: [ElementPlus, i18n, router] },
     attachTo: document.body,
   })
   await flushPromises()
-  return { wrapper, store: useJobCenterStore() }
+  return { wrapper, router, store: useJobCenterStore() }
 }
 
 beforeEach(() => {
@@ -138,5 +149,67 @@ describe('CrawlJobs · 断点续跑（008）', () => {
 
     expect(resume).toHaveBeenCalledWith(9)
     expect(wrapper.find('[data-test="monitor-card"]').text()).toContain('任务 #9')
+  })
+})
+
+describe('CrawlJobs · 续跑失败下一步（008 T344）', () => {
+  it('checkpoint_missing：原因原样展示，「重新发起」打开启动挖掘对话框', async () => {
+    const { wrapper, store } = await mountPage()
+    const message = '原任务的断点信息已丢失，无法继续；请重新发起挖掘'
+    store.resumeFailures = { 9: { code: 'checkpoint_missing', message } }
+    await flushPromises()
+
+    const guidance = wrapper.find('[data-test="resume-guidance"]')
+    expect(guidance.text()).toContain(message)
+    expect(guidance.text()).toContain('重新发起')
+
+    await wrapper.find('[data-test="resume-restart"]').trigger('click')
+    await flushPromises()
+
+    expect(mockedApi.get).toHaveBeenCalledWith('/seeds', {
+      review_status: 'approved',
+      status: 'pending',
+      page_size: 200,
+      sort: 'priority',
+    })
+  })
+
+  it('not_resumable（已取消）：「重新运行」创建新任务', async () => {
+    const { wrapper, store } = await mountPage()
+    store.resumeFailures = {
+      9: { code: 'not_resumable', message: '已取消的任务不提供继续；如需重跑请使用重新运行' },
+    }
+    const rerun = vi.spyOn(store, 'rerun').mockResolvedValue({ job_id: 57 } as never)
+    await flushPromises()
+
+    const guidance = wrapper.find('[data-test="resume-guidance"]')
+    expect(guidance.text()).toContain('已取消的任务不提供继续')
+    await wrapper.find('[data-test="resume-rerun"]').trigger('click')
+    await flushPromises()
+
+    expect(rerun).toHaveBeenCalledWith(9)
+    expect(store.resumeFailures[9]).toBeUndefined()
+  })
+
+  it('search_not_configured：原因原样展示并跳转检索渠道设置', async () => {
+    const { wrapper, router, store } = await mountPage()
+    const message =
+      '仍有待检索种子，但未配置可用检索渠道：请在「设置 → 检索渠道」中添加并启用后重试'
+    store.resumeFailures = { 9: { code: 'search_not_configured', message } }
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="resume-guidance"]').text()).toContain(message)
+    await wrapper.find('[data-test="resume-settings"]').trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/settings/search')
+  })
+
+  it('没有续跑失败时「下一步」列为空占位', async () => {
+    const { wrapper } = await mountPage()
+
+    expect(wrapper.find('[data-test="resume-guidance"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('下一步')
+    expect(wrapper.text()).toContain('—')
   })
 })

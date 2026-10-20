@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { api } from '../src/api/client'
 import CrawlJobs from '../src/views/leads/CrawlJobs.vue'
@@ -33,9 +34,13 @@ function stubApi() {
 }
 
 async function openStartDialog(): Promise<VueWrapper> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { template: '<div />' } }],
+  })
   const wrapper = mount(CrawlJobs, {
     // 005 T234：页面改读全局任务中心 store，挂载需 pinia
-    global: { plugins: [createPinia(), ElementPlus] },
+    global: { plugins: [createPinia(), ElementPlus, router] },
     attachTo: document.body,
   })
   await flushPromises()
