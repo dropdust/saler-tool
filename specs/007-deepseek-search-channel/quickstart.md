@@ -60,6 +60,8 @@ cd frontend && pnpm test && pnpm lint
 
 预期：100% 归类正确；不把额度/超时/请求不合法误报为密钥问题。
 
+**验收结论（T314，2026-10-20）**：✅ 通过（离线契约 + 真实运行交叉验证）。`test_search_deepseek.py` 19 passed（10 状态码 + 网络/读超时）；真实 `--server` 环境以占位密钥测试 → `[auth] HTTP 401（deepseek）`，行 `health=failing`、`used_today=1`、`last_error_kind=auth`——真实链路与离线矩阵一致。
+
 ---
 
 ### V3 预置元数据与注册发现（US1、US2 / FR-001~FR-005 / SC-001、SC-006）
@@ -74,6 +76,8 @@ cd frontend && pnpm test && pnpm lint
 4. `GET /search/providers` 按优先级排序，健康/用量字段正常。
 
 预期：预置完整；类型值域由 registry 派生（无需改路由）。
+
+**验收结论（T314，2026-10-20）**：✅ 通过（API 真实运行）。`--server` + 临时数据目录下：`GET /api/v1/search/presets` 返回 `display=DeepSeek 搜索（官方 API）`、`endpoint=https://api.deepseek.com`、`needs_key=true`、`apply_url=https://platform.deepseek.com/api_keys`、`access_mode=official_api`、计费/限流 note 与 402 风险 risk；`POST /search/providers` 创建返回 201 且不读回密钥；`test_search_presets.py` 8 passed。
 
 ---
 
@@ -120,6 +124,8 @@ google-chrome --headless=new --remote-debugging-port=9333 --no-sandbox
 
 预期：添加到测试成功 ≤ 2 分钟；真实结果样例可见；候选来源正确；计费说明与测试提示可见。
 
+**验收结论（T310，2026-10-20）**：⏸ **待用户提供真实 DeepSeek 密钥**。已完成可离线/无需密钥的部分：`--server` + 临时数据目录启动、`deepseek` 渠道创建、`/search/providers/{id}/test` 真实调用官方端点 → 返回 `[auth] HTTP 401（deepseek）` 并正确记账（401 = 密钥无效，证明域名/端点可达且分类正确）。**成功检索路径（真实结果样例、候选入库与来源追溯）尚未执行**，需用户提供密钥后按本节补完；不以占位密钥伪造成功。
+
 **验收记录**：填写方式（手动/CDP）、时间、出口网络、截图路径（放 `/tmp/saler-accept-007/`）、测试输出摘要；若因网络/余额失败，如实记录类别，不判产品缺陷。
 
 ---
@@ -136,6 +142,8 @@ google-chrome --headless=new --remote-debugging-port=9333 --no-sandbox
 4. 添加/编辑 `deepseek` 时密钥字段可见，"无需密钥"分支不出现。
 
 预期：文案与支持渠道集合一致；无过时结论。
+
+**验收结论（T314，2026-10-20）**：✅ 通过（组件测试 + lint）。`frontend/tests/search-providers.test.ts` 覆盖 `invalid_request → 请求不合法`、指引含 DeepSeek/按成功请求计费/测试计费提示；前端 **243 passed + lint clean**。用户手册与 001 契约的文案同步在 T318/T319 完成后由 T320 复核。
 
 ---
 
