@@ -78,6 +78,8 @@ export const useJobCenterStore = defineStore('jobCenter', {
   state: () => ({
     activeJobs: {} as Record<number, JobPayload>,
     recentJobs: [] as JobPayload[],
+    // 008：可继续的中断/失败任务（独立于最近终态 24h/20 条窗口）
+    resumableJobs: [] as JobPayload[],
     logs: {} as Record<number, JobLogLine[]>,
     // 任务抽屉开合（T244 回退入口 / T242「查看任务中心」共用）
     drawerOpen: false,
@@ -102,7 +104,8 @@ export const useJobCenterStore = defineStore('jobCenter', {
       suppressed.clear()
       this.activeJobs = {}
       this.logs = {}
-      const [active, recent] = await Promise.all([
+      this.resumableJobs = []
+      const [active, recent, resumable] = await Promise.all([
         api.get<{ items: JobPayload[] }>('/jobs', {
           status: ACTIVE_STATUSES.join(','),
           page_size: 100,
@@ -110,6 +113,11 @@ export const useJobCenterStore = defineStore('jobCenter', {
         api.get<{ items: JobPayload[] }>('/jobs', {
           status: RECENT_STATUSES.join(','),
           page_size: RECENT_LIMIT,
+        }),
+        // 008：可继续任务不受 24h/20 条窗口限制（服务端目录过滤由 checkpoint_resumable 二次确认）
+        api.get<{ items: JobPayload[] }>('/jobs', {
+          status: 'interrupted,failed',
+          page_size: 100,
         }),
       ])
       for (const job of active.items) {
@@ -123,6 +131,10 @@ export const useJobCenterStore = defineStore('jobCenter', {
           return finished === null || finished >= cutoff
         })
         .slice(0, RECENT_LIMIT)
+      this.resumableJobs = resumable.items
+        .filter((job) => job.checkpoint_resumable)
+        .sort((a, b) => b.id - a.id)
+        .slice(0, 50)
     },
 
     /** 为任务建立 SSE 订阅（已订阅则幂等跳过）；EventSource 原生断线自动重连。 */
@@ -214,6 +226,10 @@ export const useJobCenterStore = defineStore('jobCenter', {
         0,
         RECENT_LIMIT,
       )
+      const otherResumable = this.resumableJobs.filter((row) => row.id !== final.id)
+      this.resumableJobs = (
+        final.checkpoint_resumable ? [final, ...otherResumable] : otherResumable
+      ).slice(0, 50)
       if (shouldNotify) this._onTerminal(final)
       waiters.get(final.id)?.(final)
       waiters.delete(final.id)
@@ -288,6 +304,9 @@ export const useJobCenterStore = defineStore('jobCenter', {
         { job_id: number; crawl_job_id?: number } & Record<string, unknown>
       >(`/jobs/${jobId}/continue`)
       await this.register(resp.job_id)
+      // 同一任务回到活跃组后，从可继续/最近组移除，避免三处重复展示
+      this.resumableJobs = this.resumableJobs.filter((row) => row.id !== jobId)
+      this.recentJobs = this.recentJobs.filter((row) => row.id !== jobId)
       return resp
     },
 

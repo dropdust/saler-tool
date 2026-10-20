@@ -72,13 +72,16 @@ function jobRow(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function stubLists(active: unknown[], recent: unknown[] = []) {
+function stubLists(active: unknown[], recent: unknown[] = [], resumable: unknown[] = []) {
   mockedApi.get.mockImplementation(async (path: string, params?: Record<string, unknown>) => {
     if (path === '/jobs' && String(params?.status ?? '').includes('queued')) {
       return { items: active, total: active.length, page: 1, page_size: 100 }
     }
     if (path === '/jobs' && String(params?.status ?? '').includes('completed')) {
       return { items: recent, total: recent.length, page: 1, page_size: 20 }
+    }
+    if (path === '/jobs' && String(params?.status ?? '').includes('interrupted')) {
+      return { items: resumable, total: resumable.length, page: 1, page_size: 100 }
     }
     throw new Error(`unexpected GET ${path}`)
   })
@@ -643,5 +646,74 @@ describe('jobCenter store · continue（008 断点续跑）', () => {
 
     await expect(store.continueJob(41)).rejects.toThrow('无需继续')
     expect(store.activeJobs[41]).toBeUndefined()
+  })
+
+  it('成功后从可继续/最近组移除并登记为活跃', async () => {
+    const store = await freshStore()
+    store.resumableJobs = [
+      jobRow({ id: 41, status: 'interrupted', checkpoint_resumable: true }) as never,
+    ]
+    store.recentJobs = [
+      jobRow({ id: 41, status: 'interrupted', checkpoint_resumable: true }) as never,
+    ]
+    mockedApi.post.mockResolvedValue({ job_id: 41, crawl_job_id: 1 })
+    mockedApi.get.mockResolvedValue(jobRow({ id: 41, status: 'running' }))
+
+    await store.continueJob(41)
+
+    expect(store.resumableJobs).toEqual([])
+    expect(store.recentJobs).toEqual([])
+    expect(store.activeJobs[41]).toMatchObject({ status: 'running' })
+  })
+})
+
+describe('jobCenter store · resumableJobs（008 可继续列表）', () => {
+  it('init：包含窗口外可继续任务，过滤不可继续项，按 id 倒序', async () => {
+    const old = jobRow({
+      id: 21,
+      status: 'interrupted',
+      checkpoint_resumable: true,
+      finished_at: '2020-01-01T00:00:00',
+    })
+    const nonContinuable = jobRow({
+      id: 22,
+      status: 'interrupted',
+      checkpoint_resumable: false,
+      job_type: 'backup',
+    })
+    const failed = jobRow({ id: 23, status: 'failed', checkpoint_resumable: true })
+    stubLists([], [], [old, nonContinuable, failed])
+    const store = await freshStore()
+
+    await store.init()
+
+    expect(store.resumableJobs.map((job) => job.id)).toEqual([23, 21])
+  })
+
+  it('活任务失败且可继续 → 进入可继续列表；完成后移除', async () => {
+    stubLists([jobRow({ id: 5 })])
+    const store = await freshStore()
+    await store.init()
+    mockedApi.get.mockResolvedValue(
+      jobRow({
+        id: 5,
+        status: 'failed',
+        checkpoint_resumable: true,
+        error: 'boom',
+        finished_at: '2026-10-15T02:00:00',
+      }),
+    )
+
+    FakeEventSource.instances[0].emit('error', { code: 'job_failed', message: 'boom' })
+    await flushPromises()
+    expect(store.resumableJobs.map((job) => job.id)).toContain(5)
+
+    mockedApi.get.mockResolvedValue(
+      jobRow({ id: 5, status: 'completed', checkpoint_resumable: false }),
+    )
+    FakeEventSource.instances[0].emit('done', { result: {} })
+    await flushPromises()
+    // done 事件先落位后 _finalize 拉详情；completed 不应留在可继续列表
+    expect(store.resumableJobs.map((job) => job.id)).not.toContain(5)
   })
 })
