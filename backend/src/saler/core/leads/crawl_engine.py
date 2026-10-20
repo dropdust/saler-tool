@@ -104,6 +104,10 @@ class CrawlEngine:
         if checkpoint_store is not None and job_id is None:
             job_id = checkpoint_store.job_id
         report = _Report(checkpoint_store.load_stats() if checkpoint_store is not None else {})
+        if checkpoint_store is not None:
+            # 续跑起点先发布当前范围摘要：范围内种子被删除/置 invalid 后即使没有
+            # 检索循环，也不能沿用中断前的旧分母（FR-011/023）。
+            ctx.progress(**checkpoint_store.summary())
         seed_list = await self._run_search_phase(
             ctx,
             report,

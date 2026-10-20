@@ -410,3 +410,32 @@ async def test_search_scope_skips_invalid_and_deleted_seeds(session_factory, db)
         assert check.get(CrawlJob, detail.id).stats["seeds_processed"] == 1
     # 分母也只含仍存在且有效的种子（invalid/已删除不计入）
     assert _checkpoint(session_factory, job, detail).summary()["total_seeds"] == 1
+
+
+async def test_resume_publishes_current_scope_summary_without_search_loop(
+    session_factory, db
+):
+    """T345：范围内种子已完成/删除后，续跑起点必须发布当前分母，不沿用旧值。"""
+    seeds = make_seeds(db, 2, batch="scope-progress")
+    done, deleted = seeds
+    done.status = "done"
+    db.delete(deleted)
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[seed.id for seed in seeds])
+    engine = CrawlEngine(
+        session_factory,
+        FakeSearchProvider({}),
+        FakeFetcher({}),
+        config=CrawlConfig(concurrency=1, per_host_delay_s=0),
+    )
+    ctx = _Ctx()
+
+    await engine.run(
+        ctx, job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    summaries = [event for event in ctx.progress_events if "total_seeds" in event]
+    assert summaries, "续跑起点未发布范围摘要"
+    assert summaries[0]["total_seeds"] == 1
+    assert summaries[0]["seeds_processed"] == 1
+    assert all(event.get("total_seeds", 1) == 1 for event in ctx.progress_events)
