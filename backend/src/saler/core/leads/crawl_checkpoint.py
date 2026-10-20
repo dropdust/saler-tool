@@ -23,7 +23,7 @@ SEARCH_SEED_STATUSES = ("pending", "running")
 CHUNK_SIZE = 500
 
 
-def _chunks(values: Iterable[int], size: int = CHUNK_SIZE) -> Iterator[list[int]]:
+def iter_chunks(values: Iterable[int], size: int = CHUNK_SIZE) -> Iterator[list[int]]:
     chunk: list[int] = []
     for value in values:
         chunk.append(int(value))
@@ -66,6 +66,10 @@ class CrawlCheckpointStore:
         self._sf = session_factory
         self._crawl_job_id = crawl_job_id
         self._job_id = job_id
+
+    @property
+    def job_id(self) -> int | None:
+        return self._job_id
 
     # ---------- 范围与统计 ----------
 
@@ -189,7 +193,7 @@ class CrawlCheckpointStore:
 
     def _pending_seed_ids(self, db: Session, scope: list[int]) -> list[int]:
         out: list[int] = []
-        for chunk in _chunks(scope):
+        for chunk in iter_chunks(scope):
             rows = (
                 db.query(Seed.id)
                 .filter(
@@ -208,7 +212,7 @@ class CrawlCheckpointStore:
         total = 0
         done = 0
         pending = 0
-        for chunk in _chunks(scope):
+        for chunk in iter_chunks(scope):
             rows = (
                 db.query(Seed.status)
                 .filter(
@@ -231,7 +235,7 @@ class CrawlCheckpointStore:
     ) -> list[int]:
         scope = self._scope_seed_ids(db) if scope is None else scope
         candidates: set[int] = set()
-        for chunk in _chunks(scope):
+        for chunk in iter_chunks(scope):
             rows = (
                 db.query(DomainSeedHit.domain_id)
                 .filter(DomainSeedHit.seed_id.in_(chunk))
@@ -244,7 +248,7 @@ class CrawlCheckpointStore:
         if not candidates:
             return []
         eligible: set[int] = set()
-        for chunk in _chunks(sorted(candidates)):
+        for chunk in iter_chunks(sorted(candidates)):
             rows = (
                 db.query(Domain.id)
                 .filter(Domain.id.in_(chunk), Domain.is_excluded.is_(False))
@@ -257,7 +261,7 @@ class CrawlCheckpointStore:
         self, db: Session, ids: list[int], statuses: tuple[str, ...]
     ) -> list[int]:
         out: list[int] = []
-        for chunk in _chunks(ids):
+        for chunk in iter_chunks(ids):
             rows = (
                 db.query(Domain.id)
                 .filter(Domain.id.in_(chunk), Domain.status.in_(statuses))

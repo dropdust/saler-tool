@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from saler.core.leads.crawl_checkpoint import CrawlCheckpointStore
 from saler.core.leads.crawl_engine import CrawlConfig, CrawlEngine
 from saler.core.seeds import service as seed_service
-from saler.db.models import Company, Contact, Domain, Seed
+from saler.db.models import Company, Contact, CrawlJob, Domain, Seed
+from saler.providers.errors import ProviderError
+from tests.fixtures.crawl_resume import make_crawl_job, make_seeds
 from tests.fixtures.fakes.fetcher_fake import FakeFetcher
 from tests.fixtures.fakes.search_fake import FakeSearchProvider
 
@@ -147,3 +150,122 @@ async def test_checkpoints_are_called(session_factory, db):
     ctx = _Ctx()
     await _make_engine(session_factory, FakeFetcher(_pages())).run(ctx)
     assert ctx.checkpoints >= 3  # 种子循环 + 域名循环都设协作点
+
+
+# ---------- 008 T327：检索阶段范围化与累计统计 ----------
+
+
+def _checkpoint(session_factory, job, detail) -> CrawlCheckpointStore:
+    return CrawlCheckpointStore(session_factory, crawl_job_id=detail.id, job_id=job.id)
+
+
+async def test_search_scope_skips_done_and_accumulates_stats(session_factory, db):
+    seeds = make_seeds(db, 2, batch="search-scope")
+    done, pending = seeds
+    done.status = "done"
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[done.id, pending.id])
+    detail.stats = {"seeds_processed": 1}
+    db.commit()
+
+    url = f"https://{pending.id}-pending.example/"
+    search = FakeSearchProvider({pending.query: [{"url": url, "title": "Pending"}]})
+    fetcher = FakeFetcher({url: BETA_HOME})
+    engine = CrawlEngine(
+        session_factory,
+        search,
+        fetcher,
+        config=CrawlConfig(concurrency=2, per_host_delay_s=0, max_pages_per_site=1),
+    )
+
+    report = await engine.run(
+        _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    assert search.calls == [pending.query]  # done 种子不再检索
+    with session_factory() as check:
+        assert check.get(Seed, pending.id).status == "done"
+        stats = check.get(CrawlJob, detail.id).stats
+        assert stats["seeds_processed"] == 2  # 1（既有）+ 1（本次）
+        assert stats["domains_found"] == 1
+    assert report["seeds_processed"] == 2
+
+
+async def test_search_scope_includes_running_seed(session_factory, db):
+    seeds = make_seeds(db, 2, batch="search-running")
+    seeds[0].status = "running"
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[seed.id for seed in seeds])
+
+    search = FakeSearchProvider({seed.query: [] for seed in seeds})
+    engine = CrawlEngine(
+        session_factory,
+        search,
+        FakeFetcher({}),
+        config=CrawlConfig(concurrency=2, per_host_delay_s=0),
+    )
+    await engine.run(
+        _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    assert search.calls == [seed.query for seed in seeds]
+    with session_factory() as check:
+        assert check.get(CrawlJob, detail.id).stats["seeds_processed"] == 2
+
+
+async def test_search_scope_excludes_out_of_scope_seed(session_factory, db):
+    seeds = make_seeds(db, 2, batch="search-out-of-scope")
+    job, detail = make_crawl_job(db, seed_ids=[seeds[0].id])
+
+    search = FakeSearchProvider({seed.query: [] for seed in seeds})
+    engine = CrawlEngine(
+        session_factory,
+        search,
+        FakeFetcher({}),
+        config=CrawlConfig(concurrency=2, per_host_delay_s=0),
+    )
+    await engine.run(
+        _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    assert search.calls == [seeds[0].query]
+
+
+async def test_search_failure_keeps_seed_pending_and_counts_failure(session_factory, db):
+    seed = make_seeds(db, 1, batch="search-failure")[0]
+    job, detail = make_crawl_job(db, seed_ids=[seed.id])
+
+    search = FakeSearchProvider({})
+    search.fail_next = ProviderError("timeout", "boom")
+    engine = CrawlEngine(
+        session_factory,
+        search,
+        FakeFetcher({}),
+        config=CrawlConfig(concurrency=2, per_host_delay_s=0),
+    )
+    report = await engine.run(
+        _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    assert report["search_failures"] == 1
+    with session_factory() as check:
+        row = check.get(Seed, seed.id)
+        assert row.status == "pending" and "检索失败" in (row.note or "")
+        assert check.get(CrawlJob, detail.id).stats["search_failures"] == 1
+
+
+async def test_explicit_seed_ids_skip_done_seed(session_factory, db):
+    seeds = make_seeds(db, 2, batch="explicit-skip")
+    seeds[0].status = "done"
+    db.commit()
+    search = FakeSearchProvider({seed.query: [] for seed in seeds})
+    engine = CrawlEngine(
+        session_factory,
+        search,
+        FakeFetcher({}),
+        config=CrawlConfig(concurrency=2, per_host_delay_s=0),
+    )
+
+    await engine.run(_Ctx(), seed_ids=[seed.id for seed in seeds])
+
+    assert search.calls == [seeds[1].query]

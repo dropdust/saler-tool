@@ -15,6 +15,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from saler.core.leads import domain_service
 from saler.core.leads.company_service import get_or_create_company_for_domain, upsert_contact
+from saler.core.leads.crawl_checkpoint import (
+    SEARCH_SEED_STATUSES,
+    CrawlCheckpointStore,
+    iter_chunks,
+)
 from saler.core.leads.enrich import enrich_domain
 from saler.core.leads.extractor import extract_contacts
 from saler.core.leads.parser import contact_page_links, page_title
@@ -83,11 +88,23 @@ class CrawlEngine:
         *,
         seed_ids: list[int] | None = None,
         job_id: int | None = None,
+        checkpoint_store: CrawlCheckpointStore | None = None,
     ) -> dict:
-        report = _Report()
-        seed_list = await self._run_search_phase(ctx, report, seed_ids=seed_ids, job_id=job_id)
+        if checkpoint_store is not None and job_id is None:
+            job_id = checkpoint_store.job_id
+        report = _Report(checkpoint_store.load_stats() if checkpoint_store is not None else {})
+        seed_list = await self._run_search_phase(
+            ctx,
+            report,
+            seed_ids=seed_ids,
+            job_id=job_id,
+            checkpoint_store=checkpoint_store,
+        )
         await self._run_fetch_phase(ctx, report)
-        self._recompute_seed_yield(seed_list)
+        yield_seed_ids = (
+            checkpoint_store.scope_seed_ids() if checkpoint_store is not None else seed_list
+        )
+        self._recompute_seed_yield(yield_seed_ids)
         if job_id is not None:
             with self._sf() as db:
                 log_op(
@@ -112,15 +129,46 @@ class CrawlEngine:
         *,
         seed_ids: list[int] | None,
         job_id: int | None,
+        checkpoint_store: CrawlCheckpointStore | None = None,
     ) -> list[int]:
+        if checkpoint_store is not None:
+            scope: list[int] | None = checkpoint_store.scope_seed_ids()
+        elif seed_ids:
+            scope = list(seed_ids)
+        else:
+            scope = None
+
+        seed_pairs: list[tuple[int, str]] = []
         with self._sf() as db:
-            query = db.query(Seed).filter(
-                Seed.review_status == "approved", Seed.status != "invalid"
-            )
-            query = (
-                query.filter(Seed.id.in_(seed_ids)) if seed_ids else query.filter(Seed.status == "pending")
-            )
-            seed_pairs = [(seed.id, seed.query) for seed in query.order_by(Seed.id.asc()).all()]
+            if scope is not None:
+                # 范围快照：跳过已完成/非法种子（done 不再检索，FR-003）；
+                # 按 500 分块，避免大范围时 SQLite 变量上限。
+                for chunk in iter_chunks(scope):
+                    rows = (
+                        db.query(Seed.id, Seed.query)
+                        .filter(
+                            Seed.id.in_(chunk),
+                            Seed.review_status == "approved",
+                            Seed.status.in_(SEARCH_SEED_STATUSES),
+                        )
+                        .order_by(Seed.id.asc())
+                        .all()
+                    )
+                    seed_pairs.extend((row[0], row[1]) for row in rows)
+                seed_pairs.sort(key=lambda pair: pair[0])
+            else:
+                rows = (
+                    db.query(Seed.id, Seed.query)
+                    .filter(Seed.review_status == "approved", Seed.status == "pending")
+                    .order_by(Seed.id.asc())
+                    .all()
+                )
+                seed_pairs = [(row[0], row[1]) for row in rows]
+
+        if checkpoint_store is not None:
+            total_seeds = checkpoint_store.summary()["total_seeds"]
+        else:
+            total_seeds = len(seed_pairs)
 
         for seed_id, query_text in seed_pairs:
             await ctx.checkpoint()
@@ -136,18 +184,33 @@ class CrawlEngine:
                 with self._sf() as db:
                     seed = db.get(Seed, seed_id)
                     if seed is not None:
-                        seed.status = "pending"  # 保留待重试
-                        seed.note = f"检索失败：{exc}"
+                        if checkpoint_store is not None:
+                            checkpoint_store.record_seed_result(
+                                db,
+                                seed,
+                                status="pending",
+                                stats_delta={"search_failures": 1},
+                                note=f"检索失败：{exc}",
+                            )
+                        else:
+                            seed.status = "pending"  # 保留待重试
+                            seed.note = f"检索失败：{exc}"
                         db.commit()
                 report.bump("search_failures")
                 ctx.log(f"检索失败（保留待重试）：{query_text} — {exc}")
+                self._progress_search(ctx, report, checkpoint_store, total_seeds)
                 continue
 
-            for item in items:
-                url = getattr(item, "url", "")
-                if not url:
+            # 单元事务：域名/命中 + 种子状态 + 累计统计同事务提交（research R5）。
+            delta = {"seeds_processed": 1, "domains_found": 0, "domains_duplicate": 0}
+            with self._sf() as db:
+                seed = db.get(Seed, seed_id)
+                if seed is None or seed.status == "invalid":
                     continue
-                with self._sf() as db:
+                for item in items:
+                    url = getattr(item, "url", "")
+                    if not url:
+                        continue
                     domain_row, created = domain_service.get_or_create_domain(
                         db,
                         domain=url,
@@ -156,6 +219,7 @@ class CrawlEngine:
                         snippet=getattr(item, "snippet", None),
                         source=getattr(self._search, "type_key", "search"),
                         job_id=job_id,
+                        commit=checkpoint_store is None,
                     )
                     hit = (
                         db.query(DomainSeedHit)
@@ -163,24 +227,55 @@ class CrawlEngine:
                         .first()
                     )
                     if hit is None:
-                        db.add(DomainSeedHit(domain_id=domain_row.id, seed_id=seed_id, job_id=job_id))
-                        db.commit()
-                report.bump("domains_found" if created else "domains_duplicate")
-
-            with self._sf() as db:
-                seed = db.get(Seed, seed_id)
-                if seed is not None:
+                        db.add(
+                            DomainSeedHit(
+                                domain_id=domain_row.id,
+                                seed_id=seed_id,
+                                job_id=job_id,
+                            )
+                        )
+                        if checkpoint_store is None:
+                            db.commit()
+                        else:
+                            db.flush()
+                    key = "domains_found" if created else "domains_duplicate"
+                    delta[key] += 1
+                    report.bump(key)
+                now = datetime.now(UTC)
+                if checkpoint_store is not None:
+                    checkpoint_store.record_seed_result(
+                        db,
+                        seed,
+                        status="done",
+                        stats_delta=delta,
+                        last_run_at=now,
+                    )
+                else:
                     seed.status = "done"
-                    seed.last_run_at = datetime.now(UTC)
-                    db.commit()
+                    seed.last_run_at = now
+                db.commit()
             report.bump("seeds_processed")
-            ctx.progress(
-                phase="search",
-                seeds_processed=report.data.get("seeds_processed", 0),
-                total_seeds=len(seed_pairs),
-                domains_found=report.data.get("domains_found", 0),
-            )
+            self._progress_search(ctx, report, checkpoint_store, total_seeds)
         return [seed_id for seed_id, _ in seed_pairs]
+
+    def _progress_search(
+        self,
+        ctx: JobContext,
+        report: _Report,
+        checkpoint_store: CrawlCheckpointStore | None,
+        total_seeds: int,
+    ) -> None:
+        processed = (
+            checkpoint_store.summary()["seeds_processed"]
+            if checkpoint_store is not None
+            else report.data.get("seeds_processed", 0)
+        )
+        ctx.progress(
+            phase="search",
+            seeds_processed=processed,
+            total_seeds=total_seeds,
+            domains_found=report.data.get("domains_found", 0),
+        )
 
     # ---------- 阶段 2：抓取与抽取 ----------
 
