@@ -84,7 +84,7 @@ description: "Task list for 新增 DeepSeek 搜索检索渠道"
 ### Implementation for User Story 2
 
 - [X] T313 [US2] 前端失败标签与指引（红→绿）：`frontend/src/views/settings/SearchProviders.vue`——`ERROR_KIND_LABELS` 增 `invalid_request: '请求不合法'`；页面指引 alert 补 `DeepSeek 搜索（官方 API，按成功请求计费）` 与"测试会发起一次真实检索请求（非免费期可能计费）"提示；扩展 `frontend/tests/search-providers.test.ts`——构造 `last_error_kind="invalid_request"` 行断言显示"请求不合法"、指引文案含 DeepSeek 与测试计费提示（FR-014/FR-016/FR-018）→ **2 项红→绿；前端 243 passed + lint clean**
-- [X] T314 [US2] 验收（[quickstart.md](quickstart.md) V2/V3/V6）：执行 V2 错误矩阵（T311 输出 + 路由级 402/429 注入）、V3 预置/注册核对、V6 前端标签与文档一致性；记录证据（截图/测试摘要）并勾注 quickstart；核对添加/编辑信息卡可见申请地址/计费/市场/风险/测试提示（SC-002/SC-006）→ **✅ V2/V3 真实 API 验收通过（占位密钥 401→auth 记账）；V6 组件测试 243 passed + lint clean；文档一致性待 T318/T319 后复核**
+- [X] T314 [US2] 验收（[quickstart.md](quickstart.md) V2/V3/V6）：执行 V2 错误矩阵（T311 输出 + 路由级 402/429 注入）、V3 预置/注册核对、V6 前端标签与文档一致性；记录证据（截图/测试摘要）并勾注 quickstart；核对添加/编辑信息卡可见申请地址/计费/市场/风险/测试提示（SC-002/SC-006）→ **✅ V2/V3 真实 API 验收通过（占位密钥 401→auth 记账）；V6 组件测试 243 passed + lint clean；文档一致性已由 T318/T319 完成、T321 复核一致**
 
 **Checkpoint**: US2 完成——费用与失败原因透明，用户可按类别处置
 
@@ -116,7 +116,7 @@ description: "Task list for 新增 DeepSeek 搜索检索渠道"
 - [X] T318 [P] 基础契约同步（宪法"契约变更必须同步"；contract §9）：`specs/001-sales-tool/contracts/provider-adapters.md`——通用错误表增 `invalid_request`；§2 检索类型清单 9→10，补 `deepseek`（端点/鉴权/错误映射/空结果纪律）；`specs/001-sales-tool/contracts/local-api.md`——检索渠道节注明类型集合由 registry 派生（含 007 的 `deepseek`），无新增端点；`specs/001-sales-tool/quickstart.md`——检索前置说明补 DeepSeek 搜索（官方 API，按成功请求计费）→ **完成；三处与 007 契约一致**
 - [X] T319 [P] 用户手册更新：`docs/user-guide.md` §5.2.2 官方 API 行补"DeepSeek 搜索（新）"与计费要点（5 元/1,000 次成功请求；失败/无结果不收费；当前免费以官方公告为准）；补充"测试会消耗一次请求"提示；核对指引与当前 10 类型集合一致（FR-018/FR-019）→ **完成；官方 API 行、健康/用量分类与 DeepSeek 计费要点已同步**
 - [X] T320 默认结果数调整为 50（红→绿，用户追加需求）：`backend/src/saler/core/leads/crawl_engine.py` `CrawlConfig.results_per_query` 默认 20 → **50**；`backend/tests/unit/test_crawl_engine.py` 增 `test_default_results_per_query_is_50`；各渠道适配器按自身上限截断（DeepSeek/Wikipedia/Baidu/Bing 50、Brave/Tavily 20、Serper 100），不改变计费口径（按请求次数）→ **1 项红→绿（5 passed）**
-- [ ] T321 回归与一致性：全量测试绿（`cd backend && uv run pytest -q && uv run ruff check src tests`；`cd frontend && pnpm test && pnpm lint && pnpm build`）；运行 `/speckit-analyze` 核对 FR/SC 覆盖；quickstart V1~V6 结论齐全；`checklists/requirements.md` 无未决项；确认零新增依赖、无迁移、密钥未入库
+- [X] T321 回归与一致性：全量测试绿（`cd backend && uv run pytest -q && uv run ruff check src tests`；`cd frontend && pnpm test && pnpm lint && pnpm build`）；运行 `/speckit-analyze` 核对 FR/SC 覆盖；quickstart V1~V6 结论齐全；`checklists/requirements.md` 无未决项；确认零新增依赖、无迁移、密钥未入库 → **后端 514 passed + ruff clean；前端 243 passed + lint + build；analyze：0 CRITICAL、1 HIGH（T310 外部阻塞，缺真实密钥）、C2 已补测试关闭；quickstart V1~V6 结论齐全（V5 成功路径 BLOCKED）；checklists 16/16 无未决项；零新增依赖、无迁移、无真实密钥入库**
 
 ---
 

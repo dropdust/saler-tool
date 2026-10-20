@@ -147,7 +147,7 @@ google-chrome --headless=new --remote-debugging-port=9333 --no-sandbox
 
 预期：文案与支持渠道集合一致；无过时结论。
 
-**验收结论（T314，2026-10-20）**：✅ 通过（组件测试 + lint）。`frontend/tests/search-providers.test.ts` 覆盖 `invalid_request → 请求不合法`、指引含 DeepSeek/按成功请求计费/测试计费提示；前端 **243 passed + lint clean**。用户手册与 001 契约的文案同步在 T318/T319 完成后由 T320 复核。
+**验收结论（T314，2026-10-20）**：✅ 通过（组件测试 + lint）。`frontend/tests/search-providers.test.ts` 覆盖 `invalid_request → 请求不合法`、指引含 DeepSeek/按成功请求计费/测试计费提示；前端 **243 passed + lint clean**。用户手册与 001 契约的文案同步已由 T318/T319 完成，T321 复核一致。
 
 ---
 

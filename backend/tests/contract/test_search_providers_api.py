@@ -194,3 +194,18 @@ class TestDeepSeekChannel:
             assert db_row.last_error_kind == "auth"
             assert db_row.last_error_at is not None
             assert db_row.used_today == 1
+
+    def test_update_without_api_key_keeps_existing_secret(self, client, session_factory):
+        """T321（分析 C2）：编辑时未提供密钥 = 保留原密钥。"""
+        from saler.db.models import SearchProvider
+
+        row = client.post(
+            "/api/v1/search/providers",
+            json={"type_key": "deepseek", "name": "DeepSeek 续期", "api_key": "sk-placeholder"},
+        ).json()
+        resp = client.put(f"/api/v1/search/providers/{row['id']}", json={"name": "DeepSeek 续期2"})
+        assert resp.status_code == 200
+        with session_factory() as session:
+            db_row = session.get(SearchProvider, row["id"])
+            assert db_row.name == "DeepSeek 续期2"
+            assert db_row.secret_encrypted == "sk-placeholder"
