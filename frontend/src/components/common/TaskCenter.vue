@@ -8,7 +8,12 @@
     </el-badge>
 
     <el-drawer v-model="drawerOpen" title="任务中心" direction="rtl" size="440px">
-      <div v-if="!store.activeList.length && !store.recentJobs.length" class="empty">暂无任务</div>
+      <div
+        v-if="!store.activeList.length && !store.recentJobs.length && !store.resumableJobs.length"
+        class="empty"
+      >
+        暂无任务
+      </div>
 
       <template v-else>
         <h4 v-if="store.activeList.length" class="group-title">
@@ -69,9 +74,42 @@
           </div>
         </el-card>
 
-        <h4 v-if="store.recentJobs.length" class="group-title">最近完成</h4>
+        <h4 v-if="store.resumableJobs.length" class="group-title" data-test="resumable-title">
+          可继续（{{ store.resumableJobs.length }}）
+        </h4>
         <el-card
-          v-for="job in store.recentJobs"
+          v-for="job in store.resumableJobs"
+          :key="`resumable-${job.id}`"
+          shadow="never"
+          class="job-card"
+          data-test="resumable-job"
+        >
+          <div class="row">
+            <b class="job-name">{{ job.name ?? `任务 #${job.id}` }}</b>
+            <StatusTag :status="job.status" />
+          </div>
+          <div class="row meta">
+            <span class="summary" data-test="checkpoint-summary">
+              {{ store.checkpointSummary(job) }}
+            </span>
+            <span class="spacer" />
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :loading="continuing.has(job.id)"
+              data-test="job-continue"
+              @click="continueJob(job)"
+            >
+              继续
+            </el-button>
+            <el-button size="small" text type="primary" @click="go(job)">查看</el-button>
+          </div>
+        </el-card>
+
+        <h4 v-if="recentOnly.length" class="group-title">最近完成</h4>
+        <el-card
+          v-for="job in recentOnly"
           :key="job.id"
           shadow="never"
           class="job-card"
@@ -153,6 +191,11 @@ import { parseServerTime, useJobCenterStore } from '../../stores/jobCenter'
 
 const store = useJobCenterStore()
 const router = useRouter()
+// 可继续任务已在置顶组展示，最近组去重（同一任务不同时出现在两处）
+const recentOnly = computed(() => {
+  const resumable = new Set(store.resumableJobs.map((job) => job.id))
+  return store.recentJobs.filter((job) => !resumable.has(job.id))
+})
 // 抽屉开合由 store 承载：通知点击回退与页面「查看任务中心」都能直接打开
 const drawerOpen = computed({
   get: () => store.drawerOpen,

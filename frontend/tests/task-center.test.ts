@@ -524,3 +524,82 @@ describe('TaskCenter · 已中断与重跑（T275）', () => {
     expect(btn.disabled).toBe(false)
   })
 })
+
+describe('TaskCenter · 可继续分组（008）', () => {
+  it('置顶渲染、与最近组去重、摘要与继续按钮可见', async () => {
+    const { wrapper, store } = await mountCenter()
+    const interrupted = jobRow({
+      id: 41,
+      name: '已中断挖掘',
+      status: 'interrupted',
+      checkpoint_resumable: true,
+      progress: { phase: 'fetch', total_domains: 20, fetched_domains: 5 },
+      finished_at: '2026-10-15T02:00:00',
+    })
+    const completed = jobRow({
+      id: 42,
+      name: '已完成任务',
+      status: 'completed',
+      checkpoint_resumable: false,
+      finished_at: '2026-10-15T02:00:00',
+    })
+    store.resumableJobs = [interrupted as never]
+    store.recentJobs = [interrupted as never, completed as never]
+
+    await wrapper.find('[data-test="task-center-trigger"]').trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => {
+      if (!drawerEl()?.querySelector('[data-test="resumable-job"]')) {
+        throw new Error('可继续组尚未渲染')
+      }
+    })
+
+    expect(drawerEl().querySelector('[data-test="resumable-title"]')?.textContent).toContain(
+      '可继续（1）',
+    )
+    const resumableCards = [
+      ...drawerEl().querySelectorAll<HTMLElement>('[data-test="resumable-job"]'),
+    ]
+    expect(resumableCards).toHaveLength(1)
+    expect(resumableCards[0].textContent).toContain('已中断挖掘')
+    expect(resumableCards[0].querySelector('[data-test="job-continue"]')).not.toBeNull()
+    expect(resumableCards[0].querySelector('[data-test="job-rerun"]')).toBeNull()
+    expect(
+      resumableCards[0].querySelector('[data-test="checkpoint-summary"]')?.textContent,
+    ).toContain('5/20')
+
+    const recentCards = [...drawerEl().querySelectorAll<HTMLElement>('[data-test="recent-job"]')]
+    expect(recentCards.some((el) => el.textContent?.includes('已中断挖掘'))).toBe(false)
+    expect(recentCards.some((el) => el.textContent?.includes('已完成任务'))).toBe(true)
+  })
+
+  it('点击可继续组的「继续」→ store.continueJob(原任务)', async () => {
+    const { wrapper, store } = await mountCenter()
+    store.resumableJobs = [
+      jobRow({
+        id: 41,
+        name: '已中断挖掘',
+        status: 'interrupted',
+        checkpoint_resumable: true,
+        finished_at: '2026-10-15T02:00:00',
+      }) as never,
+    ]
+    const resume = vi
+      .spyOn(store, 'continueJob')
+      .mockResolvedValue({ job_id: 41, crawl_job_id: 1 } as never)
+
+    await wrapper.find('[data-test="task-center-trigger"]').trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => {
+      if (!drawerEl()?.querySelector('[data-test="resumable-job"]')) {
+        throw new Error('可继续组尚未渲染')
+      }
+    })
+    ;(
+      drawerEl().querySelector('[data-test="resumable-job"] [data-test="job-continue"]') as HTMLElement
+    ).click()
+    await flushPromises()
+
+    expect(resume).toHaveBeenCalledWith(41)
+  })
+})
