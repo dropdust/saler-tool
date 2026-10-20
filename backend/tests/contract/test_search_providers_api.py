@@ -124,3 +124,73 @@ class TestProviderTestEndpoint:
         listed = next(r for r in client.get("/api/v1/search/providers").json() if r["id"] == row["id"])
         assert listed["last_error_kind"] == "blocked"
         assert listed["last_error_at"]
+
+
+class TestDeepSeekChannel:
+    """T308：deepseek 类型接线——预置派生、创建/列表、测试端点记账。"""
+
+    URL = "https://api.deepseek.com/v1/tools/search"
+
+    def test_preset_contains_full_metadata(self, client):
+        body = client.get("/api/v1/search/presets").json()
+        preset = body["presets"]["deepseek"]
+        assert preset["display"] == "DeepSeek 搜索（官方 API）"
+        assert preset["endpoint"] == "https://api.deepseek.com"
+        assert preset["needs_key"] is True
+        assert preset["apply_url"] == "https://platform.deepseek.com/api_keys"
+        assert preset["access_mode"] == "official_api"
+        assert "5 元/1,000" in preset["note"]
+        assert "官方公告" in preset["note"]
+        assert "402" in preset["risk"]
+        assert body["config_schemas"]["deepseek"]["required"] == ["api_key"]
+
+    def test_create_and_list_without_reading_secret(self, client):
+        resp = client.post(
+            "/api/v1/search/providers",
+            json={"type_key": "deepseek", "name": "DeepSeek 主渠道", "api_key": "sk-placeholder"},
+        )
+        assert resp.status_code == 201, resp.text
+        row = resp.json()
+        assert row["type_key"] == "deepseek"
+        assert "secret_encrypted" not in row and "api_key" not in row
+        listed = client.get("/api/v1/search/providers").json()
+        assert any(r["id"] == row["id"] and r["type_key"] == "deepseek" for r in listed)
+
+    @respx.mock
+    def test_test_endpoint_success_records_usage(self, client, session_factory):
+        from saler.db.models import SearchProvider
+
+        row = client.post(
+            "/api/v1/search/providers",
+            json={"type_key": "deepseek", "name": "DeepSeek OK", "api_key": "sk-placeholder"},
+        ).json()
+        respx.post(self.URL).mock(
+            return_value=httpx.Response(
+                200, json={"results": [{"title": "DeepSeek", "url": "https://deepseek.com/"}]}
+            )
+        )
+        body = client.post(f"/api/v1/search/providers/{row['id']}/test").json()
+        assert body["ok"] is True
+        assert "DeepSeek" in body["detail"]
+        with session_factory() as session:
+            db_row = session.get(SearchProvider, row["id"])
+            assert db_row.health == "healthy"
+            assert db_row.used_today == 1
+
+    @respx.mock
+    def test_test_endpoint_auth_failure_records_kind(self, client, session_factory):
+        from saler.db.models import SearchProvider
+
+        row = client.post(
+            "/api/v1/search/providers",
+            json={"type_key": "deepseek", "name": "DeepSeek 401", "api_key": "sk-bad"},
+        ).json()
+        respx.post(self.URL).mock(return_value=httpx.Response(401, json={}))
+        body = client.post(f"/api/v1/search/providers/{row['id']}/test").json()
+        assert body["ok"] is False and "[auth]" in body["detail"]
+        with session_factory() as session:
+            db_row = session.get(SearchProvider, row["id"])
+            assert db_row.health == "failing"
+            assert db_row.last_error_kind == "auth"
+            assert db_row.last_error_at is not None
+            assert db_row.used_today == 1
