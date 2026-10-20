@@ -11,11 +11,14 @@
  *   同一任务全应用一份连接、一处状态（FR-008 同源一致的实现基础）。
  */
 
+import { ElNotification } from 'element-plus'
 import { defineStore } from 'pinia'
 
 import { api, sseUrl } from '../api/client'
 import { TERMINAL_STATUSES } from '../api/jobs'
 import type { JobPayload } from '../api/types'
+import { jobRoute } from '../constants'
+import router from '../router'
 
 export const ACTIVE_STATUSES = ['queued', 'running', 'paused']
 const RECENT_STATUSES = ['completed', 'failed', 'cancelled', 'interrupted']
@@ -46,6 +49,9 @@ export interface JobLogLine {
 const subscriptions = new Map<number, EventSource>()
 // waitFor 的待决收尾表（终态在 _finalize 统一 resolve）
 const waiters = new Map<number, (job: JobPayload) => void>()
+// 终态通知去重 / 主动取消抑制（T244）——同一任务只提醒一次，取消不提醒
+const notified = new Set<number>()
+const suppressed = new Set<number>()
 
 function closeAllSubscriptions() {
   for (const source of subscriptions.values()) source.close()
@@ -73,6 +79,8 @@ export const useJobCenterStore = defineStore('jobCenter', {
     activeJobs: {} as Record<number, JobPayload>,
     recentJobs: [] as JobPayload[],
     logs: {} as Record<number, JobLogLine[]>,
+    // 任务抽屉开合（T244 回退入口 / T242「查看任务中心」共用）
+    drawerOpen: false,
   }),
 
   getters: {
@@ -90,6 +98,8 @@ export const useJobCenterStore = defineStore('jobCenter', {
     /** 应用启动/刷新入口：重建全部状态与订阅（幂等，先关旧订阅）。 */
     async init() {
       closeAllSubscriptions()
+      notified.clear()
+      suppressed.clear()
       this.activeJobs = {}
       this.logs = {}
       const [active, recent] = await Promise.all([
@@ -179,8 +189,13 @@ export const useJobCenterStore = defineStore('jobCenter', {
       }
     },
 
-    /** 终态收尾：关闭订阅、active→recent 迁移、best-effort 补齐详情、通知挂载点。 */
-    async _finalize(job: JobPayload) {
+    /**
+     * 终态收尾：关闭订阅、active→recent 迁移、best-effort 补齐详情、终态通知。
+     * `notify` 用于"用户刚启动、登记时已完成"的瞬间任务（register 传入）——这也算
+     * 本会话的用户动作，应当提醒；初始化加载出来的历史终态任务不会走到这里。
+     */
+    async _finalize(job: JobPayload, notify = false) {
+      const shouldNotify = notify || job.id in this.activeJobs
       subscriptions.get(job.id)?.close()
       subscriptions.delete(job.id)
       delete this.activeJobs[job.id]
@@ -199,21 +214,46 @@ export const useJobCenterStore = defineStore('jobCenter', {
         0,
         RECENT_LIMIT,
       )
-      this._onTerminal(final)
+      if (shouldNotify) this._onTerminal(final)
       waiters.get(final.id)?.(final)
       waiters.delete(final.id)
     },
 
-    /** 终态通知挂载点（T244 实现：ElNotification 一次 + 点击跳转）。 */
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- T244 填充前为占位挂载点
-    _onTerminal(_job: JobPayload) {},
+    /** 终态通知（T244）：完成/失败各提醒一次；取消抑制；点击跳转结果页（未映射回退抽屉）。 */
+    _onTerminal(job: JobPayload) {
+      if (suppressed.delete(job.id)) return
+      if (notified.has(job.id)) return
+      if (job.status !== 'completed' && job.status !== 'failed') return
+      notified.add(job.id)
+      const failed = job.status === 'failed'
+      ElNotification({
+        title: job.name ?? `任务 #${job.id}`,
+        message: failed ? job.error || '任务失败' : this.resultSummary(job) || '任务已完成',
+        type: failed ? 'error' : 'success',
+        duration: 6000,
+        onClick: () => this.openJob(job),
+      })
+    },
+
+    /** 通知/摘要点击的统一去向：有结果页则跳转，否则打开任务抽屉定位。 */
+    openJob(job: JobPayload) {
+      const route = jobRoute(job.job_type)
+      if (route) void router.push(route)
+      else this.openDrawer()
+    },
+
+    /** 打开任务抽屉（T242「查看任务中心」与通知回退共用）。 */
+    openDrawer() {
+      this.drawerOpen = true
+    },
 
     /** 页面启动任务后立即登记：拉一次详情落位并订阅（不等下一次列表刷新）。 */
     async register(jobId: number) {
       try {
         const detail = await api.get<JobPayload>(`/jobs/${jobId}`)
         if (isTerminal(detail.status)) {
-          await this._finalize(detail)
+          // 启动后瞬间完成：登记时已终态，仍按用户动作提醒一次
+          await this._finalize(detail, true)
           return
         }
         this.activeJobs[jobId] = detail
@@ -346,8 +386,9 @@ export const useJobCenterStore = defineStore('jobCenter', {
       return parts.join(' · ')
     },
 
-    /** 通知抑制挂载点（T244 实现：用户主动取消不通知）。 */
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- T244 填充前为占位挂载点
-    _suppressNotification(_jobId: number) {},
+    /** 用户主动取消：登记抑制，终态收尾时不发通知。 */
+    _suppressNotification(jobId: number) {
+      suppressed.add(jobId)
+    },
   },
 })

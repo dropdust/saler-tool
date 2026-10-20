@@ -103,7 +103,7 @@ description: "Task list for 统一任务中心与任务后台化"
 
 ### Tests for User Story 3 ⚠️（先写，确认失败）
 
-- [ ] T244 [US3] 通知机制（红→绿，依赖 T231）：`frontend/src/stores/jobCenter.ts`——终态迁移检测（仅对本会话订阅中的活跃任务，`notified` 集合按 job id 去重）→ `ElNotification`（标题=任务名，正文=结果摘要或失败原因，`onClick` 按 `JOB_TYPE_ROUTES` 跳转，未映射回退打开任务抽屉）；`control('cancel')` 路径先登记 `suppressed` 抑制通知；初始化时即终态的任务不补发；扩展 `frontend/tests/job-center-store.test.ts`（迁移发一次、重复事件不重发、取消抑制、刷新不补发、点击路由含回退）（FR-014~016、契约 §5）→ **红→绿**
+- [X] T244 [US3] 通知机制（红→绿，依赖 T231）：`frontend/src/stores/jobCenter.ts`——终态迁移检测（仅对本会话订阅中的活跃任务，`notified` 集合按 job id 去重）→ `ElNotification`（标题=任务名，正文=结果摘要或失败原因，`onClick` 按 `JOB_TYPE_ROUTES` 跳转，未映射回退打开任务抽屉）；`control('cancel')` 路径先登记 `suppressed` 抑制通知；初始化时即终态的任务不补发；扩展 `frontend/tests/job-center-store.test.ts`（迁移发一次、重复事件不重发、取消抑制、刷新不补发、点击路由含回退）（FR-014~016、契约 §5）→ **红→绿**（2026-10-20 实作：抽屉开合下沉 store；`job-center-store.test.ts` 7 项覆盖完成/失败/去重/取消抑制/刷新不补发/点击跳转与回退）
 
 ### Implementation for User Story 3
 

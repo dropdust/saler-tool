@@ -119,7 +119,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
@@ -132,7 +132,13 @@ import { parseServerTime, useJobCenterStore } from '../../stores/jobCenter'
 
 const store = useJobCenterStore()
 const router = useRouter()
-const drawerOpen = ref(false)
+// 抽屉开合由 store 承载：通知点击回退与页面「查看任务中心」都能直接打开
+const drawerOpen = computed({
+  get: () => store.drawerOpen,
+  set: (value: boolean) => {
+    store.drawerOpen = value
+  },
+})
 const callsDrawer = ref<InstanceType<typeof LlmCallsDrawer> | null>(null)
 
 // 已耗时本地每秒 tick（显示用，不写回 store）

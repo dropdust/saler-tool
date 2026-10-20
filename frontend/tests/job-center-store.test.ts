@@ -8,15 +8,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
-import { api } from '../src/api/client'
-
 vi.mock('../src/api/client', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() },
   ApiError: class ApiError extends Error {},
   sseUrl: (path: string) => path,
 }))
 
+// T244：通知与路由只验行为，不挂真实 Element Plus / 路由实例
+vi.mock('element-plus', () => ({ ElNotification: vi.fn() }))
+vi.mock('../src/router', () => ({ default: { push: vi.fn() } }))
+
+import { ElNotification } from 'element-plus'
+import router from '../src/router'
+import { api } from '../src/api/client'
+
 const mockedApi = vi.mocked(api)
+const notify = vi.mocked(ElNotification)
+const push = vi.mocked(router.push)
 
 class FakeEventSource {
   static instances: FakeEventSource[] = []
@@ -83,6 +91,8 @@ async function freshStore() {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  notify.mockClear()
+  push.mockClear()
   FakeEventSource.instances = []
   vi.stubGlobal('EventSource', FakeEventSource)
 })
@@ -391,6 +401,135 @@ describe('jobCenter store · refresh（带外控制后的状态同步）', () =>
     const store = await freshStore()
     mockedApi.get.mockRejectedValueOnce(new Error('down'))
     await expect(store.refresh(9)).resolves.toBeNull()
+  })
+})
+
+describe('jobCenter store · 终态通知（T244）', () => {
+  it('活跃→完成：通知一次，标题=任务名、正文=结果摘要', async () => {
+    stubLists([jobRow({ id: 5, name: '客户线索挖掘' })])
+    const store = await freshStore()
+    await store.init()
+    mockedApi.get.mockResolvedValue(
+      jobRow({ id: 5, name: '客户线索挖掘', status: 'completed', result: { contacts_created: 7 } }),
+    )
+
+    FakeEventSource.instances[0].emit('done', { result: { contacts_created: 7 } })
+    await flushPromises()
+
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '客户线索挖掘',
+        message: '联系方式 7',
+        type: 'success',
+      }),
+    )
+  })
+
+  it('失败：正文为失败原因、类型为 error', async () => {
+    stubLists([jobRow({ id: 5, name: '创建备份', job_type: 'backup' })])
+    const store = await freshStore()
+    await store.init()
+    mockedApi.get.mockResolvedValue(
+      jobRow({ id: 5, name: '创建备份', job_type: 'backup', status: 'failed', error: '磁盘已满' }),
+    )
+
+    FakeEventSource.instances[0].emit('error', { code: 'job_failed', message: '磁盘已满' })
+    await flushPromises()
+
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '创建备份', message: '磁盘已满', type: 'error' }),
+    )
+  })
+
+  it('重复终态事件：同一任务只通知一次', async () => {
+    stubLists([jobRow({ id: 5 })])
+    const store = await freshStore()
+    await store.init()
+    mockedApi.get.mockResolvedValue(jobRow({ id: 5, status: 'completed', result: { n: 1 } }))
+
+    const es = FakeEventSource.instances[0]
+    es.emit('done', { result: { n: 1 } })
+    await flushPromises()
+    es.emit('done', { result: { n: 1 } })
+    await flushPromises()
+
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('主动取消：不通知；迟到的终态事件也不补发', async () => {
+    stubLists([jobRow({ id: 5 })])
+    const store = await freshStore()
+    await store.init()
+    mockedApi.post.mockResolvedValueOnce({ ok: true, status: 'cancelled' })
+
+    await store.control(5, 'cancel')
+    await flushPromises()
+    FakeEventSource.instances[0].emit('done', { result: { n: 1 } })
+    await flushPromises()
+
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('登记时任务已瞬间完成：仍提醒一次（用户刚启动的动作）', async () => {
+    const store = await freshStore()
+    mockedApi.get.mockResolvedValue(
+      jobRow({ id: 42, name: '创建备份', job_type: 'backup', status: 'completed' }),
+    )
+
+    await store.register(42)
+    await flushPromises()
+
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '创建备份', type: 'success' }),
+    )
+  })
+
+  it('初始化时即终态的任务不补发（刷新也不补发）', async () => {
+    const finished = jobRow({
+      id: 7,
+      status: 'completed',
+      finished_at: new Date(Date.now() - 3600_000).toISOString().replace('Z', ''),
+    })
+    stubLists([], [finished])
+    const store = await freshStore()
+
+    await store.init()
+    await store.init()
+
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('点击通知：已映射类型跳转对应页面', async () => {
+    stubLists([jobRow({ id: 5, name: '客户线索挖掘', job_type: 'crawl' })])
+    const store = await freshStore()
+    await store.init()
+    mockedApi.get.mockResolvedValue(jobRow({ id: 5, status: 'completed' }))
+
+    FakeEventSource.instances[0].emit('done', { result: {} })
+    await flushPromises()
+
+    const options = notify.mock.calls[0][0] as { onClick: () => void }
+    options.onClick()
+    expect(push).toHaveBeenCalledWith('/leads/jobs')
+  })
+
+  it('点击通知：未映射类型回退打开任务抽屉', async () => {
+    stubLists([jobRow({ id: 5, name: '神秘任务', job_type: 'mystery_type' })])
+    const store = await freshStore()
+    await store.init()
+    mockedApi.get.mockResolvedValue(
+      jobRow({ id: 5, name: '神秘任务', job_type: 'mystery_type', status: 'completed' }),
+    )
+
+    FakeEventSource.instances[0].emit('done', { result: {} })
+    await flushPromises()
+
+    const options = notify.mock.calls[0][0] as { onClick: () => void }
+    options.onClick()
+    expect(push).not.toHaveBeenCalled()
+    expect(store.drawerOpen).toBe(true)
   })
 })
 
