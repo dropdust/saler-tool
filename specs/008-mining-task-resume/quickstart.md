@@ -189,8 +189,8 @@ curl -s -H "X-App-Token: $TOKEN" http://127.0.0.1:8620/api/v1/crawl/jobs/<CRAWL_
 
 | 场景 | 结论 | 证据 |
 | --- | --- | --- |
-| V1 检索中断继续 | 待回填 | — |
-| V2 抓取中断继续 | 待回填 | — |
+| V1 检索中断继续 | ✅ 通过（自动化） | `pytest tests/integration/test_crawl_resume_flow.py tests/unit/test_crawl_engine.py tests/unit/test_crawl_checkpoint.py tests/contract/test_jobs_api.py` 52 passed：done 种子不重搜、running 种子可拾取、范围外不处理、统计累计；本机无检索渠道，真实检索强杀路径由 V2 的进程边界与上述确定性用例共同覆盖 |
+| V2 抓取中断继续 | ✅ 通过（真机） | `/tmp/saler-accept-008/acceptance.json`：抓取 6/200 时强杀 → 重启显示 `interrupted` 且 `checkpoint_resumable=true` → `continue` 复用同一 job/crawl id → 200/200 done、已完成域名重抓 0、pending 0、crawl job/detail 各 1 条；日志 `server1.log` / `server2.log` |
 | V3 连续 5 次中断 | 待回填 | — |
 | V4 入口与通知 | 待回填 | — |
 | V5 安全边界 | 待回填 | — |
