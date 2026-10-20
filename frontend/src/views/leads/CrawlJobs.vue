@@ -58,18 +58,35 @@
           <template #default="{ row }"><StatusTag :status="row.status" /></template>
         </el-table-column>
         <el-table-column label="范围" min-width="180">
+          <template #default="{ row }">{{ scopeText(row as CrawlJobRow) }}</template>
+        </el-table-column>
+        <el-table-column label="断点" min-width="220">
           <template #default="{ row }">
-            {{ row.scope?.seed_ids?.length ? `指定种子 ${row.scope.seed_ids.length} 条` : '全部待执行种子' }}
+            <span v-if="row.job?.checkpoint_resumable" data-test="crawl-checkpoint">
+              {{ store.checkpointSummary(row.job) }}
+            </span>
+            <span v-else>—</span>
           </template>
         </el-table-column>
-        <el-table-column label="统计" min-width="280">
+        <el-table-column label="统计" min-width="260">
           <template #default="{ row }">{{ statsText(row as CrawlJobRow) }}</template>
         </el-table-column>
         <el-table-column label="创建时间" width="160">
           <template #default="{ row }">{{ (row.created_at || '').slice(0, 19).replace('T', ' ') }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="100">
+        <el-table-column label="操作" width="180">
           <template #default="{ row }">
+            <el-button
+              v-if="row.job?.checkpoint_resumable"
+              size="small"
+              type="primary"
+              plain
+              :loading="continuing.has(row.job.id)"
+              data-test="crawl-continue"
+              @click="continueRow(row as CrawlJobRow)"
+            >
+              继续
+            </el-button>
             <el-button size="small" text type="primary" @click="monitor(row.id)">监控</el-button>
           </template>
         </el-table-column>
@@ -221,6 +238,35 @@ function statsText(row: CrawlJobRow): string {
   const s = row.stats || {}
   if (!s || !Object.keys(s).length) return '—'
   return `种子 ${s.seeds_processed ?? 0} · 域名 ${s.domains_found ?? 0} · 完成 ${s.domains_done ?? 0} · 联系方式 ${s.contacts_created ?? 0}`
+}
+
+function scopeText(row: CrawlJobRow): string {
+  const mode = row.scope?.mode
+  const count = row.scope?.seed_ids?.length ?? 0
+  if (mode === 'explicit') return `指定种子 ${count} 条`
+  if (mode === 'all_pending' || mode === 'legacy_pending') {
+    return `全部待执行种子（快照 ${count} 条）`
+  }
+  return count ? `指定种子 ${count} 条` : '全部待执行种子'
+}
+
+// 续跑在途表：复用同一任务，重复请求由服务端 already_running 拒绝；前端同样防连点
+const continuing = ref(new Set<number>())
+
+async function continueRow(row: CrawlJobRow) {
+  const job = row.job
+  if (!job || continuing.value.has(job.id)) return
+  continuing.value.add(job.id)
+  try {
+    await store.continueJob(job.id)
+    selectedCrawlJobId.value = row.id
+    ElMessage.success('已继续')
+    void loadJobs()
+  } catch {
+    /* 客户端已提示（not_resumable / checkpoint_missing / search_not_configured） */
+  } finally {
+    continuing.value.delete(job.id)
+  }
 }
 
 function autoSelect() {

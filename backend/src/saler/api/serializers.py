@@ -15,6 +15,12 @@ def iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
 
 
+def _checkpoint_resumable(job) -> bool:
+    """008：可继续类型（目录 continuable）且处于 interrupted/failed。"""
+    type_meta = job_type_meta(getattr(job, "job_type", None))
+    return type_meta.continuable and job.status in ("interrupted", "failed")
+
+
 def job_to_dict(job) -> dict[str, Any]:
     type_meta = job_type_meta(getattr(job, "job_type", None))
     return {
@@ -35,8 +41,7 @@ def job_to_dict(job) -> dict[str, Any]:
         "rerunnable": type_meta.rerunnable,
         # 008 断点续跑：仅"可继续类型 + 已中断/失败"给出继续入口；
         # 端点仍会校验明细/范围/前置条件，细粒度 409 由 continue 返回。
-        "checkpoint_resumable": type_meta.continuable
-        and job.status in ("interrupted", "failed"),
+        "checkpoint_resumable": _checkpoint_resumable(job),
     }
 
 
@@ -155,8 +160,8 @@ def seed_to_dict(seed) -> dict[str, Any]:
     }
 
 
-def crawl_job_to_dict(row) -> dict[str, Any]:
-    return {
+def crawl_job_to_dict(row, *, job=None) -> dict[str, Any]:
+    data = {
         "id": row.id,
         "name": row.name,
         "scope": row.scope or {},
@@ -167,6 +172,18 @@ def crawl_job_to_dict(row) -> dict[str, Any]:
         "finished_at": iso(row.finished_at),
         "created_at": iso(row.created_at),
     }
+    # 008：关联任务摘要——挖掘页可直接续跑/展示断点，无需依赖任务中心窗口
+    data["job"] = (
+        None
+        if job is None
+        else {
+            "id": job.id,
+            "status": job.status,
+            "checkpoint_resumable": _checkpoint_resumable(job),
+            "progress": job.progress or {},
+        }
+    )
+    return data
 
 
 def domain_to_dict(row, *, seed_hits_count: int | None = None) -> dict[str, Any]:

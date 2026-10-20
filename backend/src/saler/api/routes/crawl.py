@@ -26,7 +26,7 @@ from saler.core.leads.crawl_checkpoint import (
 from saler.core.leads.crawl_engine import CrawlConfig, CrawlEngine
 from saler.core.leads.fetcher import Fetcher
 from saler.core.leads.search_setup import resolve_search_chain
-from saler.db.models import CrawlJob, Seed
+from saler.db.models import CrawlJob, Job, Seed
 from saler.jobs.catalog import register_resumer, register_starter
 from saler.jobs.engine import JobCancelled
 
@@ -307,6 +307,19 @@ async def create_crawl_job(
     return start_crawl_job(request, db, seed_ids=payload.seed_ids, config_raw=payload.config)
 
 
+def _jobs_by_crawl_id(db: Session, crawl_ids: list[int]) -> dict[int, Job]:
+    """批量取挖掘明细关联任务（同明细多条时以最新为准），避免列表 N+1。"""
+    if not crawl_ids:
+        return {}
+    rows = (
+        db.query(Job)
+        .filter(Job.ref_type == "crawl_job", Job.ref_id.in_(crawl_ids))
+        .order_by(Job.id.asc())
+        .all()
+    )
+    return {row.ref_id: row for row in rows}
+
+
 @router.get("/crawl/jobs")
 def list_crawl_jobs(
     page_params: tuple[int, int] = Depends(pagination),
@@ -314,7 +327,9 @@ def list_crawl_jobs(
 ) -> dict:
     page, page_size = page_params
     result = paginate(db.query(CrawlJob).order_by(CrawlJob.id.desc()), page, page_size)
-    result["items"] = [crawl_job_to_dict(row) for row in result["items"]]
+    rows = result["items"]
+    jobs = _jobs_by_crawl_id(db, [row.id for row in rows])
+    result["items"] = [crawl_job_to_dict(row, job=jobs.get(row.id)) for row in rows]
     return result
 
 
@@ -323,4 +338,10 @@ def get_crawl_job(crawl_job_id: int, db: Session = Depends(get_session)) -> dict
     row = db.get(CrawlJob, crawl_job_id)
     if row is None:
         raise not_found("挖掘任务")
-    return crawl_job_to_dict(row)
+    job = (
+        db.query(Job)
+        .filter(Job.ref_type == "crawl_job", Job.ref_id == row.id)
+        .order_by(Job.id.desc())
+        .first()
+    )
+    return crawl_job_to_dict(row, job=job)

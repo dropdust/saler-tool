@@ -419,7 +419,7 @@ export const useJobCenterStore = defineStore('jobCenter', {
     },
 
     /** 中断/失败任务的断点摘要（阶段 + 已完成/剩余；008 FR-011）。 */
-    checkpointSummary(job: JobPayload): string {
+    checkpointSummary(job: { status: string; progress: Record<string, unknown> }): string {
       if (job.status !== 'interrupted' && job.status !== 'failed') return ''
       const p = job.progress ?? {}
       const num = (value: unknown) => (typeof value === 'number' ? value : 0)

@@ -356,3 +356,24 @@ def test_continue_success_reuses_same_ids(client, session_factory, monkeypatch):
     with session_factory() as db:
         assert db.query(Job).count() == 1
         assert db.query(CrawlJob).count() == 1
+
+
+def test_crawl_job_payload_includes_linked_job_summary(client, session_factory):
+    """008 契约 §3：挖掘明细列表/详情携带关联任务摘要，供挖掘页直接续跑。"""
+    with session_factory() as db:
+        seed = make_seeds(db, 1, batch="linked")[0]
+        job, detail = make_crawl_job(db, seed_ids=[seed.id], status="interrupted")
+
+    resp = client.get("/api/v1/crawl/jobs")
+
+    assert resp.status_code == 200
+    item = next(row for row in resp.json()["items"] if row["id"] == detail.id)
+    assert item["job"] == {
+        "id": job.id,
+        "status": "interrupted",
+        "checkpoint_resumable": True,
+        "progress": {},
+    }
+    detail_resp = client.get(f"/api/v1/crawl/jobs/{detail.id}")
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["job"]["id"] == job.id
