@@ -55,8 +55,18 @@ def build_client(*, timeout_s: float, proxy: str | None = None) -> httpx.Client:
     )
 
 
-def map_http_error(exc: Exception | None, *, status: int | None, provider: str) -> ProviderError:
+def map_http_error(
+    exc: Exception | None,
+    *,
+    status: int | None,
+    provider: str,
+    status_map: dict[int, ErrorKind] | None = None,
+) -> ProviderError:
     if status is not None:
+        if status_map and status in status_map:
+            return ProviderError(
+                status_map[status], f"HTTP {status}（{provider}）", provider=provider
+            )
         if status in (401, 403):
             kind = ErrorKind.AUTH
         elif status == 402:
@@ -83,6 +93,7 @@ def request_json(
     url: str,
     *,
     provider: str,
+    status_map: dict[int, ErrorKind] | None = None,
     **kwargs: Any,
 ) -> dict:
     try:
@@ -90,7 +101,9 @@ def request_json(
     except Exception as exc:  # noqa: BLE001 - 统一映射为 ProviderError
         raise map_http_error(exc, status=None, provider=provider) from exc
     if resp.status_code >= 400:
-        raise map_http_error(None, status=resp.status_code, provider=provider)
+        raise map_http_error(
+            None, status=resp.status_code, provider=provider, status_map=status_map
+        )
     try:
         return resp.json()
     except ValueError as exc:

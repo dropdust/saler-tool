@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
-from saler.providers.search._common import looks_like_decoy, query_terms
+import httpx
+import pytest
+
+from saler.providers.errors import ErrorKind, ProviderError
+from saler.providers.search._common import (
+    looks_like_decoy,
+    map_http_error,
+    query_terms,
+    request_json,
+)
 from saler.providers.search.base import SearchItem
 
 
@@ -48,3 +57,45 @@ class TestLooksLikeDecoy:
     def test_no_terms_or_no_items_never_decoy(self):
         assert not looks_like_decoy("q", [item("Whatever")])
         assert not looks_like_decoy("pole line hardware", [])
+
+
+class TestStatusMap:
+    """T305：可选的按状态码覆盖——DeepSeek 用它把 400/408/504 归到正确类别。"""
+
+    def test_status_map_overrides_default(self):
+        err = map_http_error(
+            None,
+            status=400,
+            provider="deepseek",
+            status_map={400: ErrorKind.INVALID_REQUEST},
+        )
+        assert err.kind is ErrorKind.INVALID_REQUEST
+
+    def test_status_map_timeout_overrides_5xx_default(self):
+        err = map_http_error(
+            None,
+            status=504,
+            provider="deepseek",
+            status_map={408: ErrorKind.TIMEOUT, 504: ErrorKind.TIMEOUT},
+        )
+        assert err.kind is ErrorKind.TIMEOUT
+
+    def test_default_mapping_unchanged_without_map(self):
+        assert map_http_error(None, status=400, provider="x").kind is ErrorKind.AUTH
+        assert map_http_error(None, status=429, provider="x").kind is ErrorKind.RATE_LIMIT
+        assert map_http_error(None, status=402, provider="x").kind is ErrorKind.QUOTA
+
+    def test_request_json_forwards_status_map(self):
+        class _Client:
+            def request(self, *args, **kwargs):
+                return httpx.Response(400, json={"error": {"message": "bad"}})
+
+        with pytest.raises(ProviderError) as excinfo:
+            request_json(
+                _Client(),
+                "POST",
+                "https://api.deepseek.com/v1/tools/search",
+                provider="deepseek",
+                status_map={400: ErrorKind.INVALID_REQUEST},
+            )
+        assert excinfo.value.kind is ErrorKind.INVALID_REQUEST
