@@ -65,7 +65,7 @@ description: "Task list for 挖掘任务断点续跑"
 
 ### Implementation for User Story 1
 
-- [ ] T331 [US1] 前端续跑动作与进度（红→绿，依赖 T326/T330）：`frontend/src/stores/jobCenter.ts`——`continueJob(jobId)` POST 成功后 `register(jobId)` 并同步 active，409 原样提示且不登记；`progressView` 改为 phase-first（`phase === 'fetch'` 时优先展示抓取进度）；`frontend/src/components/common/TaskCenter.vue`——`checkpoint_resumable` 任务渲染基础「继续」按钮（置顶分组留 US3）；扩展 `frontend/tests/job-center-store.test.ts`（continue 成功/409 不登记/重复点击只发一次、phase-first）与 `frontend/tests/task-center.test.ts`（按钮显隐）→ **红→绿**（FR-002/003/015/016）
+- [X] T331 [US1] 前端续跑动作与进度（红→绿，依赖 T326/T330）：`frontend/src/stores/jobCenter.ts`——`continueJob(jobId)` POST 成功后 `register(jobId)` 并同步 active，409 原样提示且不登记；`progressView` 改为 phase-first（`phase === 'fetch'` 时优先展示抓取进度）；`frontend/src/components/common/TaskCenter.vue`——`checkpoint_resumable` 任务渲染基础「继续」按钮（置顶分组留 US3）；扩展 `frontend/tests/job-center-store.test.ts`（continue 成功/409 不登记/重复点击只发一次、phase-first）与 `frontend/tests/task-center.test.ts`（按钮显隐）→ **红→绿**（FR-002/003/015/016）
 - [ ] T332 [US1] US1 验收（quickstart V1 + V2 抓取路径）：按 [quickstart.md](quickstart.md) §4 执行检索/抓取中断→重启→继续→完成；核对同一任务 ID、已完成种子/域名不重复、`stats` 连续；在 `specs/008-mining-task-resume/quickstart.md` 回填 V1/V2 结论与证据路径（SC-001/002/004）
 
 **Checkpoint**: US1 完成——断点续跑的最小闭环可用，构成 MVP

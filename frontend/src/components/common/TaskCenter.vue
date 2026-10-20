@@ -87,7 +87,18 @@
             </span>
             <span class="spacer" />
             <el-button
-              v-if="job.rerunnable && job.status !== 'completed'"
+              v-if="job.checkpoint_resumable"
+              size="small"
+              type="primary"
+              plain
+              :loading="continuing.has(job.id)"
+              data-test="job-continue"
+              @click="continueJob(job)"
+            >
+              继续
+            </el-button>
+            <el-button
+              v-else-if="job.rerunnable && job.status !== 'completed'"
               size="small"
               type="warning"
               plain
@@ -176,6 +187,22 @@ async function control(job: JobPayload, action: 'pause' | 'resume' | 'cancel') {
 // 重跑在途表（任务 id → 请求未回执）：重跑是"新建任务"，连点会重复建单——
 // 在途期间按钮 loading 禁用，同一 tick 内的第二击由这里兜住（渲染尚未更新时 loading 还没生效）
 const rerunning = ref(new Set<number>())
+// 续跑在途表（008）：复用同一任务，重复请求会被服务端 already_running 拒绝；前端同样防连点
+const continuing = ref(new Set<number>())
+
+/** 从断点继续同一任务；守卫失败文案由 api 客户端按服务端回执提示 */
+async function continueJob(job: JobPayload) {
+  if (continuing.value.has(job.id)) return
+  continuing.value.add(job.id)
+  try {
+    await store.continueJob(job.id)
+    ElMessage.success('已继续')
+  } catch {
+    /* 客户端已提示（not_resumable / checkpoint_missing / search_not_configured） */
+  } finally {
+    continuing.value.delete(job.id)
+  }
+}
 
 /** 重新运行已失败/已取消/已中断的可重跑任务；守卫失败的文案由 api 客户端按服务端回执提示 */
 async function rerun(job: JobPayload) {

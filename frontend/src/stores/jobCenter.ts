@@ -276,6 +276,21 @@ export const useJobCenterStore = defineStore('jobCenter', {
       return resp
     },
 
+    /**
+     * 从断点继续（008）：复用原任务记录，POST 后重新登记同一 job id（拉详情 + 订阅）。
+     * 守卫失败（not_resumable/checkpoint_missing/search_not_configured/already_running）
+     * 原样抛出——服务端回执文案由 api 客户端统一提示。
+     */
+    async continueJob(
+      jobId: number,
+    ): Promise<{ job_id: number; crawl_job_id?: number } & Record<string, unknown>> {
+      const resp = await api.post<
+        { job_id: number; crawl_job_id?: number } & Record<string, unknown>
+      >(`/jobs/${jobId}/continue`)
+      await this.register(resp.job_id)
+      return resp
+    },
+
     /** 任务控制：pause/resume 以服务端回执状态落位；cancel 本地收尾（SSE 迟到经去重不重复）。 */
     async control(jobId: number, action: 'pause' | 'resume' | 'cancel') {
       const resp = await api.post<{ ok: boolean; status: JobPayload['status'] }>(
@@ -343,6 +358,15 @@ export const useJobCenterStore = defineStore('jobCenter', {
       if (job.status === 'failed') return { percent: 100, text: '失败', indeterminate: false }
       if (job.status === 'cancelled') return { percent: 100, text: '已取消', indeterminate: false }
       if (job.status === 'interrupted') return { percent: 100, text: '已中断', indeterminate: false }
+      // 008 phase-first：续跑可能从抓取阶段开始，不能因残留 total_seeds 误示检索进度
+      const phase = typeof p.phase === 'string' ? p.phase : ''
+      if (phase === 'fetch' && num(p.total_domains)) {
+        return {
+          percent: Math.min(99, 50 + Math.round((num(p.fetched_domains) / num(p.total_domains)) * 50)),
+          text: `抓取：${num(p.fetched_domains)}/${num(p.total_domains)} 个域名`,
+          indeterminate: false,
+        }
+      }
       if (num(p.total_seeds)) {
         return {
           percent: Math.min(99, Math.round((num(p.seeds_processed) / num(p.total_seeds)) * 50)),

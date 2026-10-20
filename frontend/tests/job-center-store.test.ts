@@ -351,6 +351,34 @@ describe('jobCenter store · 操作层', () => {
       { percent: 75, text: '抓取：2/4 个域名', indeterminate: false },
     ],
     [
+      '续跑检索段（phase-first）',
+      {
+        status: 'running',
+        progress: {
+          phase: 'search',
+          total_seeds: 10,
+          seeds_processed: 2,
+          total_domains: 20,
+          fetched_domains: 1,
+        },
+      },
+      { percent: 10, text: '检索：2/10 条种子', indeterminate: false },
+    ],
+    [
+      '续跑抓取段（phase-first）',
+      {
+        status: 'running',
+        progress: {
+          phase: 'fetch',
+          total_seeds: 10,
+          seeds_processed: 10,
+          total_domains: 20,
+          fetched_domains: 5,
+        },
+      },
+      { percent: 63, text: '抓取：5/20 个域名', indeterminate: false },
+    ],
+    [
       '通用 sent/total',
       { status: 'running', progress: { total: 8, sent: 2 } },
       { percent: 25, text: '2/8', indeterminate: false },
@@ -559,6 +587,31 @@ describe('jobCenter store · rerun（T275）', () => {
     mockedApi.post.mockRejectedValue(new Error('任务尚未结束（running），无法重新运行'))
 
     await expect(store.rerun(41)).rejects.toThrow('无法重新运行')
+    expect(store.activeJobs[41]).toBeUndefined()
+  })
+})
+
+describe('jobCenter store · continue（008 断点续跑）', () => {
+  it('POST /jobs/{id}/continue 后登记同一任务：拉详情落位并订阅', async () => {
+    const store = await freshStore()
+    mockedApi.post.mockResolvedValue({ job_id: 41, crawl_job_id: 7 })
+    mockedApi.get.mockResolvedValue(
+      jobRow({ id: 41, name: '客户线索挖掘', status: 'running' }),
+    )
+
+    const resp = await store.continueJob(41)
+
+    expect(mockedApi.post).toHaveBeenCalledWith('/jobs/41/continue')
+    expect(resp).toMatchObject({ job_id: 41, crawl_job_id: 7 })
+    expect(store.activeJobs[41]).toMatchObject({ id: 41, status: 'running' })
+    expect(FakeEventSource.instances.map((es) => es.url)).toContain('/jobs/41/events')
+  })
+
+  it('守卫失败（not_resumable 等）：原样抛出且不登记', async () => {
+    const store = await freshStore()
+    mockedApi.post.mockRejectedValue(new Error('任务已完成，无需继续'))
+
+    await expect(store.continueJob(41)).rejects.toThrow('无需继续')
     expect(store.activeJobs[41]).toBeUndefined()
   })
 })

@@ -432,4 +432,91 @@ describe('TaskCenter · 已中断与重跑（T275）', () => {
 
     expect(cardWith('已中断挖掘')).not.toBeNull() // 抽屉仍在，未因异常中断渲染
   })
+
+  it('可继续任务显示「继续」而非「重新运行」；失败任务同样可继续', async () => {
+    await openWithRecent([
+      jobRow({
+        id: 41,
+        name: '已中断挖掘',
+        status: 'interrupted',
+        checkpoint_resumable: true,
+        finished_at: '2026-10-15T02:00:00',
+      }),
+      jobRow({
+        id: 42,
+        name: '失败挖掘',
+        status: 'failed',
+        checkpoint_resumable: true,
+        finished_at: '2026-10-15T02:00:00',
+      }),
+      jobRow({
+        id: 43,
+        name: '已完成挖掘',
+        status: 'completed',
+        checkpoint_resumable: false,
+        rerunnable: true,
+        finished_at: '2026-10-15T02:00:00',
+      }),
+    ])
+
+    expect(cardWith('已中断挖掘').querySelector('[data-test="job-continue"]')).not.toBeNull()
+    expect(cardWith('已中断挖掘').querySelector('[data-test="job-rerun"]')).toBeNull()
+    expect(cardWith('失败挖掘').querySelector('[data-test="job-continue"]')).not.toBeNull()
+    expect(cardWith('已完成挖掘').querySelector('[data-test="job-continue"]')).toBeNull()
+    expect(cardWith('已完成挖掘').querySelector('[data-test="job-rerun"]')).toBeNull()
+  })
+
+  it('点击「继续」→ store.continueJob(原任务)', async () => {
+    const { store } = await openWithRecent([
+      jobRow({
+        id: 41,
+        name: '已中断挖掘',
+        status: 'interrupted',
+        checkpoint_resumable: true,
+        finished_at: '2026-10-15T02:00:00',
+      }),
+    ])
+    const resume = vi
+      .spyOn(store, 'continueJob')
+      .mockResolvedValue({ job_id: 41, crawl_job_id: 1 } as never)
+
+    ;(cardWith('已中断挖掘').querySelector('[data-test="job-continue"]') as HTMLElement).click()
+    await flushPromises()
+
+    expect(resume).toHaveBeenCalledWith(41)
+  })
+
+  it('继续连点两次只发一次请求：在途禁用到回执为止', async () => {
+    const { store } = await openWithRecent([
+      jobRow({
+        id: 41,
+        name: '已中断挖掘',
+        status: 'interrupted',
+        checkpoint_resumable: true,
+        finished_at: '2026-10-15T02:00:00',
+      }),
+    ])
+    let release!: (value: { job_id: number; crawl_job_id: number }) => void
+    const gate = new Promise<{ job_id: number; crawl_job_id: number }>((resolve) => {
+      release = resolve
+    })
+    const resume = vi.spyOn(store, 'continueJob').mockReturnValue(gate as never)
+
+    const btn = cardWith('已中断挖掘').querySelector<HTMLButtonElement>(
+      '[data-test="job-continue"]',
+    )!
+    btn.click()
+    btn.click()
+    await flushPromises()
+
+    expect(resume).toHaveBeenCalledTimes(1)
+    expect(btn.disabled).toBe(true)
+    btn.click()
+    await flushPromises()
+    expect(resume).toHaveBeenCalledTimes(1)
+
+    release({ job_id: 41, crawl_job_id: 1 })
+    await flushPromises()
+    expect(btn.disabled).toBe(false)
+  })
 })
