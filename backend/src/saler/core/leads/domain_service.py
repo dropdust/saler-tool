@@ -44,8 +44,13 @@ def get_or_create_domain(
     snippet: str | None = None,
     source: str | None = None,
     job_id: int | None = None,
+    commit: bool = True,
 ) -> tuple[Domain, bool]:
-    """按唯一域名取用或创建（pending）。返回 (domain, created)。"""
+    """按唯一域名取用或创建（pending）。返回 (domain, created)。
+
+    `commit=False` 供挖掘检索阶段把"域名/命中 + 种子状态 + 统计"放进同一事务；
+    默认仍即时提交，保持回灌/导入等既有调用方行为不变。
+    """
     normalized = normalize_domain(domain)
     if normalized is None:
         raise ValidationFailed(f"非法域名：{domain}")
@@ -62,7 +67,10 @@ def get_or_create_domain(
         status="pending",
     )
     db.add(row)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return row, True
 
 
