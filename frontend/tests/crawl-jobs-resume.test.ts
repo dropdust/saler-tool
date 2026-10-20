@@ -117,6 +117,25 @@ describe('CrawlJobs · 断点续跑（008）', () => {
     expect(wrapper.find('[data-test="crawl-continue"]').exists()).toBe(true)
   })
 
+  it('行内展示配置快照，续跑沿用的参数可见（FR-008）', async () => {
+    stubApi(
+      crawlRow({
+        config: {
+          concurrency: 3,
+          per_host_delay_s: 1.5,
+          max_pages_per_site: 6,
+          respect_robots: false,
+        },
+      }),
+    )
+
+    const { wrapper } = await mountPage()
+
+    expect(wrapper.text()).toContain('并发 3')
+    expect(wrapper.text()).toContain('间隔 1.5s')
+    expect(wrapper.text()).toContain('单站 6 页')
+  })
+
   it('不可继续/已完成行不显示继续按钮；显式范围文案正确', async () => {
     stubApi(
       crawlRow({

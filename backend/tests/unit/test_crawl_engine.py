@@ -401,8 +401,9 @@ async def test_search_scope_skips_invalid_and_deleted_seeds(session_factory, db)
         FakeFetcher({}),
         config=CrawlConfig(concurrency=2, per_host_delay_s=0),
     )
+    ctx = _Ctx()
     await engine.run(
-        _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+        ctx, job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
     )
 
     assert search.calls == [active.query]
@@ -410,6 +411,10 @@ async def test_search_scope_skips_invalid_and_deleted_seeds(session_factory, db)
         assert check.get(CrawlJob, detail.id).stats["seeds_processed"] == 1
     # 分母也只含仍存在且有效的种子（invalid/已删除不计入）
     assert _checkpoint(session_factory, job, detail).summary()["total_seeds"] == 1
+    # FR-023：跳过不是静默的——任务日志说明跳过了多少条
+    assert any(
+        "2 条种子" in message and "已安全跳过" in message for message in ctx.logs
+    ), ctx.logs
 
 
 async def test_resume_publishes_current_scope_summary_without_search_loop(

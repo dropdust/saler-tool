@@ -182,6 +182,13 @@ class CrawlEngine:
 
         if checkpoint_store is not None:
             total_seeds = checkpoint_store.summary()["total_seeds"]
+            if scope is not None:
+                skipped = max(0, len(scope) - total_seeds)
+                if skipped:
+                    # FR-023：范围内被删除/非法/未采纳的种子不进入分母，但要向用户说明
+                    ctx.log(
+                        f"范围内有 {skipped} 条种子已删除、非法或未采纳，已安全跳过"
+                    )
         else:
             total_seeds = len(seed_pairs)
 

@@ -60,6 +60,9 @@
         <el-table-column label="范围" min-width="180">
           <template #default="{ row }">{{ scopeText(row as CrawlJobRow) }}</template>
         </el-table-column>
+        <el-table-column label="配置" min-width="170">
+          <template #default="{ row }">{{ configText(row as CrawlJobRow) }}</template>
+        </el-table-column>
         <el-table-column label="断点" min-width="220">
           <template #default="{ row }">
             <span v-if="row.job?.checkpoint_resumable" data-test="crawl-checkpoint">
@@ -262,6 +265,20 @@ function scopeText(row: CrawlJobRow): string {
     return `全部待执行种子（快照 ${count} 条）`
   }
   return count ? `指定种子 ${count} 条` : '全部待执行种子'
+}
+
+/** 配置快照只读展示（FR-008：续跑沿用的参数对用户可见）。 */
+function configText(row: CrawlJobRow): string {
+  const config = row.config ?? {}
+  const parts: string[] = []
+  if (typeof config.concurrency === 'number') parts.push(`并发 ${config.concurrency}`)
+  if (typeof config.per_host_delay_s === 'number') {
+    parts.push(`间隔 ${config.per_host_delay_s}s`)
+  }
+  if (typeof config.max_pages_per_site === 'number') {
+    parts.push(`单站 ${config.max_pages_per_site} 页`)
+  }
+  return parts.length ? parts.join(' · ') : '—'
 }
 
 // 续跑在途表：复用同一任务，重复请求由服务端 already_running 拒绝；前端同样防连点
