@@ -377,3 +377,94 @@ def test_crawl_job_payload_includes_linked_job_summary(client, session_factory):
     detail_resp = client.get(f"/api/v1/crawl/jobs/{detail.id}")
     assert detail_resp.status_code == 200
     assert detail_resp.json()["job"]["id"] == job.id
+
+
+def test_continue_failed_job_resumes_from_checkpoint(client, session_factory, monkeypatch):
+    """US4：运行异常失败但仍有未完成工作的任务可继续。"""
+    with session_factory() as db:
+        seed = make_seeds(db, 1, batch="failed-resume")[0]
+        job, detail = make_crawl_job(db, seed_ids=[seed.id], status="failed")
+        domain = make_harvest_domains(db, seed, 1, job_id=job.id)[0]
+        job_id, detail_id = job.id, detail.id
+        query, url = seed.query, domain.homepage_url
+    _patch_continue_pipeline(monkeypatch, query=query, url=url)
+
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+
+    assert resp.status_code == 202, resp.text
+    assert resp.json() == {"job_id": job_id, "crawl_job_id": detail_id}
+    assert wait_job(client, job_id)["status"] == "completed"
+    assert client.get(f"/api/v1/crawl/jobs/{detail_id}").json()["status"] == "completed"
+
+
+def test_continue_legacy_scope_resolves_pending_seeds(client, session_factory, monkeypatch):
+    """US4：旧记录 scope.seed_ids=null 时，首次续跑解析待执行种子并落 legacy 快照。"""
+    with session_factory() as db:
+        seed = make_seeds(db, 1, batch="legacy")[0]
+        job, detail = make_crawl_job(db, seed_ids=[seed.id], status="interrupted")
+        detail.scope = {"seed_ids": None}
+        db.commit()
+        interrupt_crawl(session_factory, job.id, detail.id)
+        job_id, detail_id = job.id, detail.id
+        query = seed.query
+    _patch_continue_pipeline(
+        monkeypatch, query=query, url="https://legacy-resume.example/"
+    )
+
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+
+    assert resp.status_code == 202, resp.text
+    assert wait_job(client, job_id)["status"] == "completed"
+    scope = client.get(f"/api/v1/crawl/jobs/{detail_id}").json()["scope"]
+    assert scope["mode"] == "legacy_pending"
+    assert scope["seed_ids"] == [seed.id]
+
+
+def test_continue_fetch_only_does_not_require_search(client, session_factory, monkeypatch):
+    """US4：所有种子已完成时只续抓取，不要求检索渠道。"""
+    with session_factory() as db:
+        seed = make_seeds(db, 1, batch="fetch-only")[0]
+        seed.status = "done"
+        db.commit()
+        job, detail = make_crawl_job(db, seed_ids=[seed.id])
+        domain = make_harvest_domains(db, seed, 1, job_id=job.id)[0]
+        interrupt_crawl(session_factory, job.id, detail.id)
+        job_id = job.id
+        url = domain.homepage_url
+    chain_calls: list[int] = []
+    monkeypatch.setattr(
+        "saler.api.routes.crawl.resolve_search_chain",
+        lambda db, config, session_factory=None: chain_calls.append(1) or None,
+    )
+    fetcher = FakeFetcher(
+        {url: "<html><body><p>info@fetch-only.example</p></body></html>"}
+    )
+    monkeypatch.setattr("saler.api.routes.crawl.Fetcher", lambda **_kwargs: fetcher)
+
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+
+    assert resp.status_code == 202, resp.text
+    assert wait_job(client, job_id)["status"] == "completed"
+    assert chain_calls == []
+    assert url in fetcher.calls
+
+
+def test_continue_missing_checkpoint_409(client, session_factory):
+    """US4：明细丢失时拒绝继续并给出 checkpoint_missing。"""
+    with session_factory() as db:
+        job = Job(
+            job_type="crawl",
+            name="缺失明细",
+            status="interrupted",
+            ref_type="crawl_job",
+            ref_id=999,
+        )
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "checkpoint_missing"
+    assert "断点信息已丢失" in resp.json()["message"]

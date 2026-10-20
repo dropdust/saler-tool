@@ -121,7 +121,7 @@ description: "Task list for 挖掘任务断点续跑"
 
 ### Tests for User Story 4 ⚠️（先写，确认失败）
 
-- [ ] T342 [US4] 失败任务、legacy 范围与前置条件矩阵（红→绿，依赖 T330/T333）：`backend/src/saler/api/routes/crawl.py` / `backend/src/saler/api/routes/jobs.py`——`failed` 且仍有未完成工作的任务可继续；`scope.seed_ids=null` 走 `legacy_pending` 解析并落快照；仅剩抓取不要求检索渠道；`completed`/`cancelled`/`not_continuable`/`checkpoint_missing` 返回明确 409；扩展 `backend/tests/contract/test_jobs_api.py` 与 `backend/tests/integration/test_crawl_resume_flow.py`（失败续跑、legacy、仅抓取、各守卫）→ **红→绿**（FR-007/020/022/024、契约 §2）
+- [X] T342 [US4] 失败任务、legacy 范围与前置条件矩阵（红→绿，依赖 T330/T333）：`backend/src/saler/api/routes/crawl.py` / `backend/src/saler/api/routes/jobs.py`——`failed` 且仍有未完成工作的任务可继续；`scope.seed_ids=null` 走 `legacy_pending` 解析并落快照；仅剩抓取不要求检索渠道；`completed`/`cancelled`/`not_continuable`/`checkpoint_missing` 返回明确 409；扩展 `backend/tests/contract/test_jobs_api.py` 与 `backend/tests/integration/test_crawl_resume_flow.py`（失败续跑、legacy、仅抓取、各守卫）→ **红→绿**（FR-007/020/022/024、契约 §2）
 - [ ] T343 [P] [US4] 异常范围与再次中断（红→绿，依赖 T327/T328）：`backend/src/saler/core/leads/crawl_engine.py`——范围内种子被删除/变 invalid 时安全跳过并计入总进度；无剩余工作时立即完成；续跑再次异常/中断仍保留可继续终态与累计；扩展 `backend/tests/unit/test_crawl_engine.py` 与 `backend/tests/integration/test_crawl_resume_flow.py`（删除种子、无剩余、二次中断）→ **红→绿**（FR-023/025、SC-009）
 - [ ] T344 [US4] 前端异常指引（红→绿，依赖 T331/T338）：`frontend/src/stores/jobCenter.ts` 将 409 的 `message`/`code` 原样提示；`frontend/src/components/common/TaskCenter.vue` / `frontend/src/views/leads/CrawlJobs.vue` 对 `checkpoint_missing` / `not_resumable` 展示下一步（修复后继续/重新发起/重新运行）；扩展 `frontend/tests/job-center-store.test.ts` / `frontend/tests/task-center.test.ts`（各错误码文案与按钮显隐）→ **红→绿**（FR-022/024、SC-009）
 
