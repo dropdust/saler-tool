@@ -87,6 +87,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../../api/client'
+import { confirmSameTypeLaunch } from '../../composables/useSameTypeGuard'
 import { useJobCenterStore } from '../../stores/jobCenter'
 import type { Paginated, SendRecordRow } from '../../api/types'
 import PageHeader from '../../components/common/PageHeader.vue'
@@ -151,6 +152,7 @@ function onSelectionChange(rows: SendRecordRow[]) {
 }
 
 async function retrySelected() {
+  if (!(await confirmSameTypeLaunch('campaign_send', '重试发送：'))) return
   const ids = failedSelection.value.map((row) => row.id)
   const result = await api.post<{ reset: number; job_id: number | null }>(
     `/campaigns/${campaignId}/records/retry`,

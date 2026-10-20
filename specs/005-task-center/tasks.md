@@ -88,7 +88,7 @@ description: "Task list for 统一任务中心与任务后台化"
 
 ### Implementation for User Story 2
 
-- [ ] T242 [US2] 页面按钮类入口同型提示（红→绿，依赖 T231）：`frontend/src/views/leads/CrawlJobs.vue`（启动挖掘按钮）、`frontend/src/views/campaigns/RecordTable.vue`（重试发送）、`frontend/src/views/seeds/ImportExport.vue`（检索扩充/回灌）、`frontend/src/views/leads/ImportExport.vue`（名单导入）——提交前检测 `store.activeJobOfType` 同型活跃 → 明确提示（含「查看任务中心」入口），用户确认后仍可启动（不硬性阻止）；扩展相应前端测试（同型提示出现/确认路径）（FR-011 后半）→ **红→绿**
+- [X] T242 [US2] 页面按钮类入口同型提示（红→绿，依赖 T231）：`frontend/src/views/leads/CrawlJobs.vue`（启动挖掘按钮）、`frontend/src/views/campaigns/RecordTable.vue`（重试发送）、`frontend/src/views/seeds/ImportExport.vue`（检索扩充/回灌）、`frontend/src/views/leads/ImportExport.vue`（名单导入）——提交前检测 `store.activeJobOfType` 同型活跃 → 明确提示（含「查看任务中心」入口），用户确认后仍可启动（不硬性阻止）；扩展相应前端测试（同型提示出现/确认路径）（FR-011 后半）→ **红→绿**（2026-10-20 实作：统一守卫 `composables/useSameTypeGuard.ts`；取消 = 打开任务中心；`job-entrypoints-store.test.ts` 覆盖四入口确认/取消路径）
 - [ ] T243 [US2] 验收（quickstart V2）：按 quickstart 执行 4 个对话框动作的关框续跑 + 重开进行中态 + 留框等待 + 页面级入口离页续跑抽查；结论勾注（SC-003/004）→ 回填验收结论
 
 **Checkpoint**: US2 完成——全部长任务入口实现"可走开"，误重复启动被结构性消除

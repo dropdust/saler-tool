@@ -79,12 +79,23 @@
     <el-dialog v-model="createVisible" title="启动挖掘任务" width="660px">
       <el-form label-width="120px">
         <el-form-item v-if="sameTypeActive" label="进行中">
-          <el-alert
-            type="warning"
-            :closable="false"
-            show-icon
-            :title="`已有进行中的挖掘任务（#${sameTypeActive.id}）——任务中心可见进度；同时运行可能重复抓取同一批域名`"
-          />
+          <div>
+            <el-alert
+              type="warning"
+              :closable="false"
+              show-icon
+              :title="`已有进行中的挖掘任务（#${sameTypeActive.id}）——任务中心可见进度；同时运行可能重复抓取同一批域名`"
+            />
+            <el-button
+              link
+              type="primary"
+              size="small"
+              data-test="view-task-center"
+              @click="store.openDrawer()"
+            >
+              查看任务中心
+            </el-button>
+          </div>
         </el-form-item>
         <el-form-item label="种子范围">
           <el-radio-group v-model="scopeMode">
@@ -150,6 +161,7 @@
 import { computed, onMounted, ref, watch as watchRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../../api/client'
+import { confirmSameTypeLaunch } from '../../composables/useSameTypeGuard'
 import { useJobCenterStore } from '../../stores/jobCenter'
 import type { CrawlJobRow, JobPayload, Paginated, Seed } from '../../api/types'
 import PageHeader from '../../components/common/PageHeader.vue'
@@ -246,6 +258,7 @@ async function openCreate() {
 }
 
 async function startCrawl() {
+  if (!(await confirmSameTypeLaunch('crawl', '启动挖掘：'))) return
   starting.value = true
   try {
     const { job_id, crawl_job_id } = await api.post<{ job_id: number; crawl_job_id: number }>(

@@ -77,6 +77,7 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../../api/client'
+import { confirmSameTypeLaunch } from '../../composables/useSameTypeGuard'
 import { useJobCenterStore } from '../../stores/jobCenter'
 import PageHeader from '../../components/common/PageHeader.vue'
 
@@ -91,6 +92,7 @@ async function doImport() {
     ElMessage.warning('请填写文件路径或粘贴 CSV')
     return
   }
+  if (!(await confirmSameTypeLaunch('company_import', '名单导入：'))) return
   importing.value = true
   try {
     const { job_id } = await api.post<{ job_id: number }>('/companies/import', {

@@ -133,6 +133,7 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../../api/client'
+import { confirmSameTypeLaunch } from '../../composables/useSameTypeGuard'
 import { useJobCenterStore } from '../../stores/jobCenter'
 import type { GraphNode, Paginated } from '../../api/types'
 import PageHeader from '../../components/common/PageHeader.vue'
@@ -168,6 +169,7 @@ async function doDiscover() {
     ElMessage.warning('请至少填写一个检索关键词（每行一个）')
     return
   }
+  if (!(await confirmSameTypeLaunch('seed_discover', '检索扩充：'))) return
   discovering.value = true
   discoverReport.value = null
   try {
@@ -229,6 +231,7 @@ async function doIngest() {
     ElMessage.warning('请填写文件路径或粘贴内容')
     return
   }
+  if (!(await confirmSameTypeLaunch('ingest_harvest', '回灌：'))) return
   ingesting.value = true
   try {
     const { job_id } = await api.post<{ job_id: number }>('/seeds/ingest', {
