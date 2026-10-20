@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from saler.providers.errors import ProviderError
+from saler.providers.errors import ErrorKind, ProviderError
 from saler.providers.llm.base import TestResult
 from saler.providers.registry import ProviderManifest, registry
 from saler.providers.search._common import build_client, request_json
@@ -14,6 +14,15 @@ from saler.providers.search.base import SearchItem
 
 DEFAULT_BASE = "https://api.deepseek.com"
 SEARCH_PATH = "/v1/tools/search"
+
+#: DeepSeek 文档中的错误码：请求不合法/超时需与默认的 auth/server 区分（007 FR-014）。
+STATUS_MAP: dict[int, ErrorKind] = {
+    400: ErrorKind.INVALID_REQUEST,
+    404: ErrorKind.INVALID_REQUEST,
+    413: ErrorKind.INVALID_REQUEST,
+    408: ErrorKind.TIMEOUT,
+    504: ErrorKind.TIMEOUT,
+}
 
 
 class DeepSeekSearchProvider:
@@ -61,6 +70,7 @@ class DeepSeekSearchProvider:
             "POST",
             self._endpoint(),
             provider="deepseek",
+            status_map=STATUS_MAP,
             json=body,
             headers={
                 "Authorization": f"Bearer {self._api_key}",

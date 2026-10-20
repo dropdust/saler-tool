@@ -8,8 +8,10 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 import respx
 
+from saler.providers.errors import ProviderError
 from saler.providers.search.base import SearchItem
 from saler.providers.search.deepseek import DeepSeekSearchProvider
 
@@ -96,3 +98,43 @@ class TestConnection:
         assert result.ok is False
         assert result.kind == "auth"
         assert "[auth]" in result.detail
+
+
+class TestErrorMapping:
+    """T311：DeepSeek 状态码 → 统一错误类别（不得把额度/超时/请求不合法误报为密钥）。"""
+
+    @pytest.mark.parametrize(
+        ("status", "kind"),
+        [
+            (400, "invalid_request"),
+            (404, "invalid_request"),
+            (413, "invalid_request"),
+            (408, "timeout"),
+            (504, "timeout"),
+            (401, "auth"),
+            (403, "auth"),
+            (402, "quota"),
+            (429, "rate_limit"),
+            (500, "server"),
+        ],
+    )
+    @respx.mock
+    def test_status_maps_to_expected_kind(self, status, kind):
+        respx.post(URL).mock(return_value=httpx.Response(status, json={}))
+        with pytest.raises(ProviderError) as excinfo:
+            provider().search(query="x", count=1)
+        assert excinfo.value.kind == kind
+
+    @respx.mock
+    def test_network_error_maps_to_network(self):
+        respx.post(URL).mock(side_effect=httpx.ConnectError("boom"))
+        with pytest.raises(ProviderError) as excinfo:
+            provider().search(query="x", count=1)
+        assert excinfo.value.kind == "network"
+
+    @respx.mock
+    def test_read_timeout_maps_to_timeout(self):
+        respx.post(URL).mock(side_effect=httpx.ReadTimeout("slow"))
+        with pytest.raises(ProviderError) as excinfo:
+            provider().search(query="x", count=1)
+        assert excinfo.value.kind == "timeout"

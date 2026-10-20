@@ -78,7 +78,7 @@ description: "Task list for 新增 DeepSeek 搜索检索渠道"
 
 ### Tests for User Story 2 ⚠️（先写，确认失败）
 
-- [ ] T311 [P] [US2] 完整错误矩阵契约测试（红→绿）：扩展 `backend/tests/contract/test_search_deepseek.py`——400/404/413→`invalid_request`、408/504→`timeout`、401/403→`auth`、402→`quota`、429→`rate_limit`、500→`server`、连接异常→`network`；随后在 `backend/src/saler/providers/search/deepseek.py` 的 `request_json` 调用传入 `status_map={400: INVALID_REQUEST, 404: INVALID_REQUEST, 413: INVALID_REQUEST, 408: TIMEOUT, 504: TIMEOUT}`（contract §4 / research R3）→ 400/408/504 先红，接线后全绿
+- [X] T311 [P] [US2] 完整错误矩阵契约测试（红→绿）：扩展 `backend/tests/contract/test_search_deepseek.py`——400/404/413→`invalid_request`、408/504→`timeout`、401/403→`auth`、402→`quota`、429→`rate_limit`、500→`server`、连接异常→`network`；随后在 `backend/src/saler/providers/search/deepseek.py` 的 `request_json` 调用传入 `status_map={400: INVALID_REQUEST, 404: INVALID_REQUEST, 413: INVALID_REQUEST, 408: TIMEOUT, 504: TIMEOUT}`（contract §4 / research R3）→ **5 项先红（400/404/413/408/504）→ 接线后 19 passed**
 - [ ] T312 [P] [US2] 预置计费/诊断契约测试（书写即绿）：扩展 `backend/tests/contract/test_search_presets.py` 或 `backend/tests/contract/test_search_providers_api.py`——`deepseek` 的 `apply_url == "https://platform.deepseek.com/api_keys"`；`note` 同时含 `5 元/1,000`、`失败/无结果/超时不收费`、`官方公告`；`risk` 含 `402` 与计费提示；`access_mode="official_api"`、`market` 含 `全球`；文案不含"永久免费/固定价格"式承诺（FR-003/FR-019 / contract §6）→ 预置已在 T307 落地则绿
 
 ### Implementation for User Story 2
