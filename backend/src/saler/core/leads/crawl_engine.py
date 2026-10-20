@@ -8,6 +8,7 @@ domain.attempts），进程中断后重跑只处理 pending 项；协作点（ct
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -66,6 +67,16 @@ class _Report:
         self.data[key] = self.data.get(key, 0) + amount
 
 
+@asynccontextmanager
+async def _maybe_lock(lock: asyncio.Lock | None):
+    """有锁则串行化短事务（并发抓取统计不丢失）；无锁时直通。"""
+    if lock is None:
+        yield
+    else:
+        async with lock:
+            yield
+
+
 class CrawlEngine:
     def __init__(
         self,
@@ -100,7 +111,7 @@ class CrawlEngine:
             job_id=job_id,
             checkpoint_store=checkpoint_store,
         )
-        await self._run_fetch_phase(ctx, report)
+        await self._run_fetch_phase(ctx, report, checkpoint_store=checkpoint_store)
         yield_seed_ids = (
             checkpoint_store.scope_seed_ids() if checkpoint_store is not None else seed_list
         )
@@ -279,26 +290,55 @@ class CrawlEngine:
 
     # ---------- 阶段 2：抓取与抽取 ----------
 
-    async def _run_fetch_phase(self, ctx: JobContext, report: _Report) -> None:
-        with self._sf() as db:
-            pending_ids = [
-                row.id
-                for row in db.query(Domain)
-                .filter(Domain.status == "pending", Domain.is_excluded.is_(False))
-                .order_by(Domain.id.asc())
-                .all()
-            ]
+    async def _run_fetch_phase(
+        self,
+        ctx: JobContext,
+        report: _Report,
+        *,
+        checkpoint_store: CrawlCheckpointStore | None = None,
+    ) -> None:
+        if checkpoint_store is not None:
+            pending_ids = checkpoint_store.pending_domain_ids()
+            summary = checkpoint_store.summary()
+            total_domains = summary["total_domains"]
+            fetched_base = summary["fetched_domains"]
+        else:
+            with self._sf() as db:
+                pending_ids = [
+                    row.id
+                    for row in db.query(Domain)
+                    .filter(Domain.status == "pending", Domain.is_excluded.is_(False))
+                    .order_by(Domain.id.asc())
+                    .all()
+                ]
+            total_domains = len(pending_ids)
+            fetched_base = 0
         if not pending_ids:
             return
+
         semaphore = asyncio.Semaphore(max(1, self._cfg.concurrency))
-        processed = 0
+        stats_lock = asyncio.Lock() if checkpoint_store is not None else None
+        terminal_processed = 0
 
         async def worker(domain_id: int) -> dict:
-            nonlocal processed
+            nonlocal terminal_processed
             async with semaphore:
-                delta = await self._process_domain(ctx, domain_id)
-            processed += 1
-            ctx.progress(phase="fetch", fetched_domains=processed, total_domains=len(pending_ids))
+                delta = await self._process_domain(
+                    ctx,
+                    domain_id,
+                    checkpoint_store=checkpoint_store,
+                    stats_lock=stats_lock,
+                )
+            if any(
+                delta.get(key)
+                for key in ("domains_done", "domains_no_contact", "domains_failed")
+            ):
+                terminal_processed += 1
+            ctx.progress(
+                phase="fetch",
+                fetched_domains=fetched_base + terminal_processed,
+                total_domains=total_domains,
+            )
             return delta
 
         results = await asyncio.gather(*(worker(domain_id) for domain_id in pending_ids))
@@ -306,7 +346,14 @@ class CrawlEngine:
             for key, value in delta.items():
                 report.bump(key, value)
 
-    async def _process_domain(self, ctx: JobContext, domain_id: int) -> dict:
+    async def _process_domain(
+        self,
+        ctx: JobContext,
+        domain_id: int,
+        *,
+        checkpoint_store: CrawlCheckpointStore | None = None,
+        stats_lock: asyncio.Lock | None = None,
+    ) -> dict:
         await ctx.checkpoint()
         with self._sf() as db:
             domain_row = db.get(Domain, domain_id)
@@ -333,17 +380,12 @@ class CrawlEngine:
                     pages.append((link, sub.text))
 
         if not pages:
-            with self._sf() as db:
-                row = db.get(Domain, domain_id)
-                if row is None:
-                    return {}
-                row.attempts += 1
-                row.last_error = first.error or f"http_{first.status}"
-                if row.attempts >= cfg.max_attempts:
-                    row.status = "failed"
-                db.commit()
-                failed = row.status == "failed"
-            return {"domains_failed": 1} if failed else {"domains_retry": 1}
+            async with _maybe_lock(stats_lock):
+                return self._record_failure(
+                    domain_id,
+                    first.error or f"http_{first.status}",
+                    checkpoint_store=checkpoint_store,
+                )
 
         seen: set[tuple[str, str]] = set()
         contacts = []
@@ -354,6 +396,47 @@ class CrawlEngine:
                     seen.add(key)
                     contacts.append(contact)
 
+        async with _maybe_lock(stats_lock):
+            return self._record_success(
+                domain_id,
+                pages,
+                contacts,
+                checkpoint_store=checkpoint_store,
+            )
+
+    def _record_failure(
+        self,
+        domain_id: int,
+        error: str,
+        *,
+        checkpoint_store: CrawlCheckpointStore | None,
+    ) -> dict:
+        with self._sf() as db:
+            row = db.get(Domain, domain_id)
+            if row is None:
+                return {}
+            row.attempts += 1
+            row.last_error = error
+            if row.attempts >= self._cfg.max_attempts:
+                row.status = "failed"
+            failed = row.status == "failed"
+            delta = {"domains_failed": 1} if failed else {"domains_retry": 1}
+            if checkpoint_store is not None:
+                # 单元状态与累计统计同事务提交（research R5）
+                checkpoint_store.record_domain_result(
+                    db, row, status=row.status, stats_delta=delta, last_error=error
+                )
+            db.commit()
+        return delta
+
+    def _record_success(
+        self,
+        domain_id: int,
+        pages: list[tuple[str, str]],
+        contacts: list,
+        *,
+        checkpoint_store: CrawlCheckpointStore | None,
+    ) -> dict:
         delta = {"pages_fetched": len(pages)}
         with self._sf() as db:
             row = db.get(Domain, domain_id)
@@ -369,9 +452,11 @@ class CrawlEngine:
                 row.title = title
             enrich_domain(db, row, html=pages[0][1])
             company, created_company = get_or_create_company_for_domain(
-                db, domain_row=row, name=title
+                db,
+                domain_row=row,
+                name=title,
+                commit=checkpoint_store is None,
             )
-            db.commit()
             delta["companies_created"] = 1 if created_company else 0
             created_contacts = 0
             for contact in contacts:
@@ -385,10 +470,22 @@ class CrawlEngine:
                     category=contact.category,
                     source_url=contact.source_url,
                     validity=contact.validity,
+                    commit=checkpoint_store is None,
                 )
                 created_contacts += 1 if created else 0
             delta["contacts_created"] = created_contacts
-        delta["domains_done" if contacts else "domains_no_contact"] = 1
+            delta["domains_done" if contacts else "domains_no_contact"] = 1
+            if checkpoint_store is not None:
+                checkpoint_store.record_domain_result(
+                    db,
+                    row,
+                    status=row.status,
+                    stats_delta=delta,
+                    last_error=None,
+                    pages_fetched=len(pages),
+                    last_crawled_at=row.last_crawled_at,
+                )
+            db.commit()
         return delta
 
     def _recompute_seed_yield(self, seed_ids: list[int]) -> None:

@@ -7,7 +7,7 @@ from saler.core.leads.crawl_engine import CrawlConfig, CrawlEngine
 from saler.core.seeds import service as seed_service
 from saler.db.models import Company, Contact, CrawlJob, Domain, Seed
 from saler.providers.errors import ProviderError
-from tests.fixtures.crawl_resume import make_crawl_job, make_seeds
+from tests.fixtures.crawl_resume import make_crawl_job, make_harvest_domains, make_seeds
 from tests.fixtures.fakes.fetcher_fake import FakeFetcher
 from tests.fixtures.fakes.search_fake import FakeSearchProvider
 
@@ -269,3 +269,118 @@ async def test_explicit_seed_ids_skip_done_seed(session_factory, db):
     await engine.run(_Ctx(), seed_ids=[seed.id for seed in seeds])
 
     assert search.calls == [seeds[1].query]
+
+
+# ---------- 008 T328：抓取阶段工作集与原子统计 ----------
+
+
+async def test_fetch_scope_uses_work_set_and_skips_terminal(session_factory, db):
+    in_seed, out_seed = make_seeds(db, 2, batch="fetch-scope")
+    in_seed.status = "done"
+    out_seed.status = "done"
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[in_seed.id])
+
+    terminal = make_harvest_domains(db, in_seed, 1, job_id=job.id)[0]
+    terminal.status = "done"
+    pending = make_harvest_domains(db, in_seed, 1, job_id=job.id)[0]
+    out_of_scope = make_harvest_domains(db, out_seed, 1)[0]
+    db.commit()
+
+    fetcher = FakeFetcher(
+        {
+            terminal.homepage_url: BETA_HOME,
+            pending.homepage_url: BETA_HOME,
+            out_of_scope.homepage_url: BETA_HOME,
+        }
+    )
+    engine = CrawlEngine(
+        session_factory,
+        FakeSearchProvider({}),
+        fetcher,
+        config=CrawlConfig(concurrency=2, per_host_delay_s=0, max_pages_per_site=1),
+    )
+
+    await engine.run(
+        _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    assert pending.homepage_url in fetcher.calls
+    assert terminal.homepage_url not in fetcher.calls  # 终态不重抓
+    assert out_of_scope.homepage_url not in fetcher.calls  # 范围外不处理
+
+
+async def test_fetch_stats_accumulate_with_concurrency(session_factory, db):
+    seed = make_seeds(db, 1, batch="fetch-stats")[0]
+    seed.status = "done"
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[seed.id])
+    domains = make_harvest_domains(db, seed, 8, job_id=job.id)
+    pages = {domain.homepage_url: BETA_HOME for domain in domains}
+    engine = CrawlEngine(
+        session_factory,
+        FakeSearchProvider({}),
+        FakeFetcher(pages),
+        config=CrawlConfig(concurrency=4, per_host_delay_s=0, max_pages_per_site=1),
+    )
+
+    report = await engine.run(
+        _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    with session_factory() as check:
+        stats = check.get(CrawlJob, detail.id).stats
+        assert stats["domains_done"] == 8
+        assert stats["contacts_created"] == 8
+        assert stats["pages_fetched"] == 8
+    assert report["domains_done"] == 8
+
+
+async def test_fetch_failure_records_stats_atomically(session_factory, db):
+    seed = make_seeds(db, 1, batch="fetch-failure")[0]
+    seed.status = "done"
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[seed.id])
+    domain = make_harvest_domains(db, seed, 1, job_id=job.id)[0]
+    engine = CrawlEngine(
+        session_factory,
+        FakeSearchProvider({}),
+        FakeFetcher({}, failures={domain.homepage_url: "timeout"}),
+        config=CrawlConfig(concurrency=2, per_host_delay_s=0, max_attempts=1),
+    )
+
+    await engine.run(
+        _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    with session_factory() as check:
+        row = check.get(Domain, domain.id)
+        assert row.status == "failed" and row.attempts == 1
+        assert check.get(CrawlJob, detail.id).stats["domains_failed"] == 1
+
+
+async def test_fetch_progress_continues_from_terminal_count(session_factory, db):
+    seed = make_seeds(db, 1, batch="fetch-progress")[0]
+    seed.status = "done"
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[seed.id])
+    domains = make_harvest_domains(db, seed, 3, job_id=job.id)
+    domains[0].status = "done"
+    db.commit()
+    pages = {domain.homepage_url: BETA_HOME for domain in domains[1:]}
+    engine = CrawlEngine(
+        session_factory,
+        FakeSearchProvider({}),
+        FakeFetcher(pages),
+        config=CrawlConfig(concurrency=2, per_host_delay_s=0, max_pages_per_site=1),
+    )
+    ctx = _Ctx()
+
+    await engine.run(
+        ctx, job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    fetch_events = [event for event in ctx.progress_events if event.get("phase") == "fetch"]
+    assert fetch_events
+    assert fetch_events[-1]["total_domains"] == 3
+    assert fetch_events[-1]["fetched_domains"] == 3

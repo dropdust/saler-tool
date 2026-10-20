@@ -41,15 +41,26 @@ def mark_status(db: Session, company_id: int, status: str) -> Company:
 
 
 def get_or_create_company_for_domain(
-    db: Session, *, domain_row: Domain, name: str | None = None
+    db: Session,
+    *,
+    domain_row: Domain,
+    name: str | None = None,
+    commit: bool = True,
 ) -> tuple[Company, bool]:
-    """按域名归并公司：已有归属则复用（补名称），否则新建并回填 domain.company_id。"""
+    """按域名归并公司：已有归属则复用（补名称），否则新建并回填 domain.company_id。
+
+    `commit=False` 供挖掘抓取阶段把域名/公司/联系方式/统计放进同一事务；
+    默认仍即时提交，保持其它调用方行为不变。
+    """
     if domain_row.company_id:
         company = db.get(Company, domain_row.company_id)
         if company is not None:
             if name and not company.name:
                 company.name = name
-                db.commit()
+                if commit:
+                    db.commit()
+                else:
+                    db.flush()
             return company, False
     company = Company(
         name=(name or domain_row.domain),
@@ -58,9 +69,15 @@ def get_or_create_company_for_domain(
         source="crawl",
     )
     db.add(company)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     domain_row.company_id = company.id
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return company, True
 
 
@@ -75,8 +92,12 @@ def upsert_contact(
     category: str = "general",
     source_url: str | None = None,
     validity: str = "valid",
+    commit: bool = True,
 ) -> tuple[Contact, bool]:
-    """同公司同类型同值唯一（Unique(company_id,type,value_normalized)）。"""
+    """同公司同类型同值唯一（Unique(company_id,type,value_normalized)）。
+
+    `commit=False` 供挖掘抓取阶段与域名/公司/统计共用同一事务。
+    """
     existing = (
         db.query(Contact)
         .filter_by(company_id=company_id, type=type_, value_normalized=value_normalized)
@@ -95,7 +116,10 @@ def upsert_contact(
         validity=validity,
     )
     db.add(contact)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return contact, True
 
 
