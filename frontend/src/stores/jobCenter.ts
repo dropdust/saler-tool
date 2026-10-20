@@ -399,6 +399,32 @@ export const useJobCenterStore = defineStore('jobCenter', {
       }
     },
 
+    /** 中断/失败任务的断点摘要（阶段 + 已完成/剩余；008 FR-011）。 */
+    checkpointSummary(job: JobPayload): string {
+      if (job.status !== 'interrupted' && job.status !== 'failed') return ''
+      const p = job.progress ?? {}
+      const num = (value: unknown) => (typeof value === 'number' ? value : 0)
+      const phase = typeof p.phase === 'string' ? p.phase : ''
+      const seedTotal = num(p.total_seeds)
+      const seedDone = num(p.seeds_processed)
+      const domainTotal = num(p.total_domains)
+      const domainDone = num(p.fetched_domains)
+      if (phase === 'fetch' && domainTotal) {
+        const remaining = Math.max(0, domainTotal - domainDone)
+        return `断点：抓取阶段 · 已完成 ${domainDone}/${domainTotal} 个域名，剩余 ${remaining} 个`
+      }
+      if (seedTotal) {
+        const remaining = Math.max(0, seedTotal - seedDone)
+        return `断点：检索阶段 · 已完成 ${seedDone}/${seedTotal} 条种子，剩余 ${remaining} 条`
+      }
+      if (domainTotal) {
+        const remaining = Math.max(0, domainTotal - domainDone)
+        return `断点：抓取阶段 · 已完成 ${domainDone}/${domainTotal} 个域名，剩余 ${remaining} 个`
+      }
+      if (phase === 'done') return '断点：全部工作已完成'
+      return '断点信息暂不可用'
+    },
+
     /** 终态结果摘要（抽屉"最近完成"与通知共用）：失败取错误信息，否则取已知结果键。 */
     resultSummary(job: JobPayload): string {
       if (job.status === 'failed') return job.error || '任务失败'

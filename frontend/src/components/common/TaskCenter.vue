@@ -62,6 +62,11 @@
             </el-button>
             <el-button size="small" text type="primary" @click="go(job)">查看</el-button>
           </div>
+          <div v-if="job.checkpoint_resumable" class="row meta">
+            <span class="muted" data-test="checkpoint-summary">
+              {{ store.checkpointSummary(job) }}
+            </span>
+          </div>
         </el-card>
 
         <h4 v-if="store.recentJobs.length" class="group-title">最近完成</h4>
@@ -119,6 +124,11 @@
               调用明细
             </el-button>
             <el-button size="small" text type="primary" @click="go(job)">查看</el-button>
+          </div>
+          <div v-if="job.checkpoint_resumable" class="row meta">
+            <span class="muted" data-test="checkpoint-summary">
+              {{ store.checkpointSummary(job) }}
+            </span>
           </div>
         </el-card>
       </template>

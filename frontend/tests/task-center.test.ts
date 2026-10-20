@@ -440,6 +440,7 @@ describe('TaskCenter · 已中断与重跑（T275）', () => {
         name: '已中断挖掘',
         status: 'interrupted',
         checkpoint_resumable: true,
+        progress: { phase: 'fetch', total_domains: 20, fetched_domains: 5 },
         finished_at: '2026-10-15T02:00:00',
       }),
       jobRow({
@@ -461,6 +462,9 @@ describe('TaskCenter · 已中断与重跑（T275）', () => {
 
     expect(cardWith('已中断挖掘').querySelector('[data-test="job-continue"]')).not.toBeNull()
     expect(cardWith('已中断挖掘').querySelector('[data-test="job-rerun"]')).toBeNull()
+    const summary = cardWith('已中断挖掘').querySelector('[data-test="checkpoint-summary"]')
+    expect(summary?.textContent).toContain('抓取阶段')
+    expect(summary?.textContent).toContain('5/20')
     expect(cardWith('失败挖掘').querySelector('[data-test="job-continue"]')).not.toBeNull()
     expect(cardWith('已完成挖掘').querySelector('[data-test="job-continue"]')).toBeNull()
     expect(cardWith('已完成挖掘').querySelector('[data-test="job-rerun"]')).toBeNull()

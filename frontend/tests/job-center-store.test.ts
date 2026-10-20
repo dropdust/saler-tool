@@ -405,6 +405,36 @@ describe('jobCenter store · 操作层', () => {
   })
 })
 
+describe('jobCenter store · checkpointSummary（008 断点摘要）', () => {
+  it.each([
+    [
+      '抓取阶段',
+      {
+        status: 'interrupted',
+        progress: { phase: 'fetch', total_domains: 20, fetched_domains: 5 },
+      },
+      '断点：抓取阶段 · 已完成 5/20 个域名，剩余 15 个',
+    ],
+    [
+      '检索阶段',
+      {
+        status: 'failed',
+        progress: { phase: 'search', total_seeds: 10, seeds_processed: 3 },
+      },
+      '断点：检索阶段 · 已完成 3/10 条种子，剩余 7 条',
+    ],
+    ['无计数回退', { status: 'interrupted', progress: {} }, '断点信息暂不可用'],
+    [
+      '非中断/失败为空',
+      { status: 'running', progress: { phase: 'fetch', total_domains: 2, fetched_domains: 1 } },
+      '',
+    ],
+  ])('%s', async (_name, overrides, expected) => {
+    const store = await freshStore()
+    expect(store.checkpointSummary(jobRow(overrides) as never)).toBe(expected)
+  })
+})
+
 describe('jobCenter store · refresh（带外控制后的状态同步）', () => {
   it('refresh：非终态 → 以服务端最新行更新（如计划页经 /campaigns 控制的暂停）', async () => {
     stubLists([jobRow({ id: 9, job_type: 'campaign_send' })])
