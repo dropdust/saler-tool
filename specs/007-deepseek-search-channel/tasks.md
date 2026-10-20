@@ -103,7 +103,7 @@ description: "Task list for 新增 DeepSeek 搜索检索渠道"
 ### Implementation for User Story 3
 
 - [X] T316 [US3] 结果质量实现（转绿 T315）：`backend/src/saler/providers/search/deepseek.py`——`count = max(1, min(count, 50))`；`snippet = item.get("snippet") or item.get("summary") or ""`；`results or []` 保证空数组安全；若 `lang` 提供且查询不含 `lang:`，在查询后追加 `lang:<code>`（前加一个空格；`country` 忽略）；保持 `results[]` 原序、无 `url` 条目丢弃（contract §2/§3 / research R2）→ **T315 全绿（21 passed）**
-- [ ] T317 [US3] 验收（[quickstart.md](quickstart.md) V1/V4）：运行 T306/T315 离线契约与 V4 故障转移/空结果场景，核对"查询语法原样""摘要兜底""条数截断""合法空结果不切换"；勾注 quickstart V1/V4（SC-005/SC-007）
+- [X] T317 [US3] 验收（[quickstart.md](quickstart.md) V1/V4）：运行 T306/T315 离线契约与 V4 故障转移/空结果场景，核对"查询语法原样""摘要兜底""条数截断""合法空结果不切换"；勾注 quickstart V1/V4（SC-005/SC-007）→ **✅ 通过（21 passed + 3 passed；证据已勾注）**
 
 **Checkpoint**: US3 完成——检索语法与结果质量与既有渠道对齐
 

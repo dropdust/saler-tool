@@ -38,6 +38,8 @@ cd frontend && pnpm test && pnpm lint
 
 预期：全部通过；无真实网络请求。
 
+**验收结论（T317，2026-10-20）**：✅ 通过。`test_search_deepseek.py` **21 passed**：请求形状/鉴权头、query 语法原样、count=20、need_content=false、结果映射、无 url 丢弃、顺序保持、空结果 `[]`、连通测试样例/空结果/失败前缀均符合契约。
+
 ---
 
 ### V2 错误矩阵与可诊断性（US2 / FR-014 / SC-002）
@@ -93,6 +95,8 @@ cd frontend && pnpm test && pnpm lint
 4. 空结果：`results: []` → 返回 `[]`，不触发切换、不写候选数据、任务继续。
 
 预期：单渠道失败 0 中断；记账与既有渠道同口径。
+
+**验收结论（T317，2026-10-20）**：✅ 通过。`test_search_failover_stats.py` **3 passed**：DeepSeek 429 → DDG 备用接管、两行按尝试记账；DeepSeek 空结果返回 `[]` 且备用渠道 `used_today=0`（未被调用）。结果质量契约（count 截断 50、summary 兜底、lang 追加）同批 21 passed。
 
 ---
 
