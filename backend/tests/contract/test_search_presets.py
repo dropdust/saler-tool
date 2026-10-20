@@ -38,3 +38,36 @@ class TestPresetCompleteness:
         """needs_key 为派生值（secret_fields 判定），不得手写进 preset。"""
         for m in _search_manifests():
             assert "needs_key" not in (m.preset or {}), m.type_key
+
+
+class TestDeepSeekPreset:
+    """T312：DeepSeek 预置的计费/诊断信息必须完整且不承诺长期免费。"""
+
+    def _preset(self):
+        manifest = registry.get("search", "deepseek")
+        assert manifest is not None
+        assert manifest.secret_fields == ("api_key",)
+        return manifest.preset
+
+    def test_apply_url_and_access_mode(self):
+        preset = self._preset()
+        assert preset["apply_url"] == "https://platform.deepseek.com/api_keys"
+        assert preset["access_mode"] == "official_api"
+        assert "全球" in preset["market"]
+
+    def test_billing_note_mentions_success_based_pricing(self):
+        note = self._preset()["note"]
+        assert "5 元/1,000" in note
+        assert "失败/无结果/超时不收费" in note
+        assert "官方公告" in note
+
+    def test_risk_mentions_quota_and_official_pricing(self):
+        risk = self._preset()["risk"]
+        assert "402" in risk
+        assert "官方计费公告" in risk
+
+    def test_no_long_term_free_or_fixed_price_promise(self):
+        preset = self._preset()
+        combined = f"{preset['note']} {preset['risk']}"
+        assert "永久免费" not in combined
+        assert "固定价格" not in combined
