@@ -1,0 +1,140 @@
+"""008 T329 集成：续跑复用同一 Job/CrawlJob，只做未完成工作。"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from saler.api.errors import ApiError
+from saler.api.routes.crawl import _continue_crawl
+from saler.db.models import CrawlJob, Domain, Job, Seed
+from saler.jobs.engine import TERMINAL_STATUSES, JobManager
+from tests.fixtures.crawl_resume import (
+    interrupt_crawl,
+    make_crawl_job,
+    make_harvest_domains,
+    make_seeds,
+)
+from tests.fixtures.fakes.fetcher_fake import FakeFetcher
+from tests.fixtures.fakes.search_fake import FakeSearchProvider
+
+BETA_HOME = '<html lang="sw"><body><p>info@beta.com</p></body></html>'
+FIXED_AT = datetime(2026, 10, 20, 1, 0, tzinfo=UTC)
+
+
+def _request(manager: JobManager, session_factory) -> SimpleNamespace:
+    return SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                job_manager=manager,
+                session_factory=session_factory,
+            )
+        )
+    )
+
+
+async def _wait_terminal(session_factory, job_id: int, timeout: float = 5.0) -> str:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        with session_factory() as db:
+            job = db.get(Job, job_id)
+            if job is not None and job.status in TERMINAL_STATUSES:
+                return job.status
+        await asyncio.sleep(0.02)
+    raise AssertionError("任务未在超时内结束")
+
+
+def _patch_pipeline(monkeypatch, search, fetcher) -> None:
+    monkeypatch.setattr(
+        "saler.api.routes.crawl.resolve_search_chain",
+        lambda db, config, session_factory=None: search,
+    )
+    monkeypatch.setattr("saler.api.routes.crawl.Fetcher", lambda **_kwargs: fetcher)
+
+
+async def test_continue_resumes_same_job_and_skips_done_work(
+    session_factory, db, monkeypatch
+):
+    seeds = make_seeds(db, 3, batch="resume-flow")
+    done, pending, out = seeds
+    done.status = "done"
+    done.last_run_at = FIXED_AT
+    out.status = "done"
+    db.commit()
+
+    job, detail = make_crawl_job(
+        db,
+        seed_ids=[done.id, pending.id],
+        config={"concurrency": 2, "per_host_delay_s": 0, "max_pages_per_site": 1},
+    )
+    detail.stats = {"seeds_processed": 1, "domains_found": 2, "domains_done": 1}
+    db.commit()
+
+    done_domain = make_harvest_domains(db, done, 1, job_id=job.id)[0]
+    done_domain.status = "done"
+    done_domain.last_crawled_at = FIXED_AT
+    db.commit()
+    pending_domain = make_harvest_domains(db, pending, 1, job_id=job.id)[0]
+    out_domain = make_harvest_domains(db, out, 1)[0]
+    db.commit()
+
+    with session_factory() as check:
+        done_last_run = check.get(Seed, done.id).last_run_at
+        done_last_crawl = check.get(Domain, done_domain.id).last_crawled_at
+
+    interrupt_crawl(session_factory, job.id, detail.id)
+    job_id, detail_id = job.id, detail.id
+    db.expire_all()
+    job = db.get(Job, job_id)
+    detail = db.get(CrawlJob, detail_id)
+
+    search = FakeSearchProvider(
+        {
+            done.query: [{"url": done_domain.homepage_url}],
+            pending.query: [{"url": pending_domain.homepage_url}],
+            out.query: [{"url": out_domain.homepage_url}],
+        }
+    )
+    fetcher = FakeFetcher(
+        {
+            done_domain.homepage_url: BETA_HOME,
+            pending_domain.homepage_url: BETA_HOME,
+            out_domain.homepage_url: BETA_HOME,
+        }
+    )
+    _patch_pipeline(monkeypatch, search, fetcher)
+    manager = JobManager(session_factory)
+
+    result = _continue_crawl(_request(manager, session_factory), db, job)
+    assert result == {"job_id": job_id, "crawl_job_id": detail_id}
+    assert await _wait_terminal(session_factory, job_id) == "completed"
+
+    with session_factory() as check:
+        resumed_job = check.get(Job, job_id)
+        resumed_detail = check.get(CrawlJob, detail_id)
+        assert resumed_job is not None and resumed_job.status == "completed"
+        assert resumed_detail is not None and resumed_detail.status == "completed"
+        assert check.query(Job).count() == 1
+        assert check.query(CrawlJob).count() == 1
+        assert resumed_detail.stats["seeds_processed"] == 2
+        assert resumed_detail.stats["domains_done"] == 2
+        assert check.get(Seed, done.id).last_run_at == done_last_run
+        assert check.get(Domain, done_domain.id).last_crawled_at == done_last_crawl
+
+    assert search.calls == [pending.query]
+    assert pending_domain.homepage_url in fetcher.calls
+    assert done_domain.homepage_url not in fetcher.calls
+    assert out_domain.homepage_url not in fetcher.calls
+
+
+def test_continue_rejects_cancelled_job(session_factory, db):
+    job, _detail = make_crawl_job(db, seed_ids=[], status="cancelled")
+    manager = JobManager(session_factory)
+    with pytest.raises(ApiError) as exc:
+        _continue_crawl(_request(manager, session_factory), db, job)
+    assert exc.value.status == 409
+    assert exc.value.code == "not_resumable"

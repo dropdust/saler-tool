@@ -110,6 +110,11 @@ class JobManager:
             job = db.get(Job, job_id)
             return job.status if job is not None else None
 
+    def is_active(self, job_id: int) -> bool:
+        """该任务是否有存活的协程（用于续跑/重跑防重复启动）。"""
+        task = self._tasks.get(job_id)
+        return task is not None and not task.done()
+
     # ---------- 执行 ----------
     def start(
         self,

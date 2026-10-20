@@ -97,6 +97,26 @@ async def test_cancel(manager):
     await _wait_status(manager, job_id, "cancelled")
 
 
+async def test_is_active_tracks_live_task(manager):
+    """008：续跑/重跑守卫依赖 is_active 判断是否已有存活执行者。"""
+    job_id = manager.create("test")
+
+    async def work(ctx):
+        await asyncio.sleep(0.2)
+        return {}
+
+    assert manager.is_active(job_id) is False
+    manager.start(job_id, work)
+    assert manager.is_active(job_id) is True
+    manager.cancel(job_id)
+    await _wait_status(manager, job_id, "cancelled")
+    for _ in range(100):
+        if not manager.is_active(job_id):
+            break
+        await asyncio.sleep(0.01)
+    assert manager.is_active(job_id) is False
+
+
 async def test_events_published_in_order(manager):
     job_id = manager.create("test")
     queue = manager.bus.subscribe(job_id)
