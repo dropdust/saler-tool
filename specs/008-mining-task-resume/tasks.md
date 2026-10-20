@@ -138,7 +138,7 @@ description: "Task list for 挖掘任务断点续跑"
 **Purpose**: 文档、性能回归、全量质量门与最终验收
 
 - [X] T346 [P] 文档同步（书写即绿）：`docs/user-guide.md` 5.2 / 5.7 区分「继续」（同一任务、只做未完成项）与「重新运行」（新建任务），说明断点粒度、最多重做中断瞬间一项、检索用量不重复；`README.md` 更新测试基线；`specs/008-mining-task-resume/quickstart.md` 回填全部验收结论
-- [ ] T347 [P] 大范围性能与分块回归（红→绿）：扩展 `backend/tests/unit/test_crawl_checkpoint.py`——600+ 种子工作集分块、无 SQLite 变量上限、临时库查询耗时上限（如 <1s）；确认抓取每单元 checkpoint 事务开销可接受（断言每单元一次提交/无全表扫描）
+- [X] T347 [P] 大范围性能与分块回归（红→绿）：扩展 `backend/tests/unit/test_crawl_checkpoint.py`——600+ 种子工作集分块、无 SQLite 变量上限、临时库查询耗时上限（如 <1s）；确认抓取每单元 checkpoint 事务开销可接受（断言每单元一次提交/无全表扫描）
 - [ ] T348 全量回归与一致性：`cd backend && uv run pytest -q && uv run ruff check src tests`；`cd frontend && pnpm test && pnpm lint`；运行 `/speckit-analyze` 复核 `specs/008-mining-task-resume/spec.md` / `plan.md` / `tasks.md` 一致；修复发现的问题（触碰 `backend/tests/`、`frontend/tests/` 与相关源码）
 - [ ] T349 最终验收与收尾：`cd frontend && pnpm build` 后按 `specs/008-mining-task-resume/quickstart.md` §4 全量复跑 V1~V6（同一 `SALER_DATA_DIR`、强杀/重启、headless Chrome 取证）；回填验收记录；确认无新增迁移/依赖/密钥入库
 

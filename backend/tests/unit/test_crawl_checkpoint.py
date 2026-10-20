@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from time import perf_counter
+
+from sqlalchemy import event, text
+from sqlalchemy.orm import Session
 
 from saler.core.leads import domain_service
 from saler.core.leads.crawl_checkpoint import CrawlCheckpointStore, resolve_scope_seed_ids
@@ -167,3 +171,80 @@ def test_get_or_create_domain_default_still_commits(db, session_factory):
     domain_service.get_or_create_domain(db, domain="commit.example.com")
     with session_factory() as check:
         assert check.query(Domain).filter_by(domain="commit.example.com").first() is not None
+
+
+def test_large_scope_chunking_stays_fast_and_indexed(db, session_factory):
+    """T347：600+ 种子工作集按 500 分块，不触发 SQLite 变量上限且查询可控。"""
+    seeds = make_seeds(db, 650, batch="large-scope")
+    for seed in seeds[:620]:
+        seed.status = "done"
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[seed.id for seed in seeds])
+    domains = [
+        domain
+        for seed in seeds[:50]
+        for domain in make_harvest_domains(db, seed, 3, job_id=job.id)
+    ]
+    for domain in domains[:30]:
+        domain.status = "done"
+    db.commit()
+    store = _store(session_factory, job, detail)
+
+    started = perf_counter()
+    summary = store.summary()
+    elapsed = perf_counter() - started
+    pending = store.pending_domain_ids()
+
+    assert summary == {
+        "phase": "search",
+        "seeds_processed": 620,
+        "total_seeds": 650,
+        "fetched_domains": 30,
+        "total_domains": 150,
+    }
+    assert len(pending) == 120
+    assert elapsed < 1.0, f"650 种子工作集摘要耗时 {elapsed:.3f}s"
+
+    plan = db.execute(
+        text("EXPLAIN QUERY PLAN SELECT domain_id FROM domain_seed_hit WHERE seed_id IN (1, 2, 3)")
+    ).all()
+    details = [row[-1] for row in plan]
+    assert details and any("USING" in detail for detail in details), details
+
+
+def test_fetch_unit_checkpoint_commits_once_per_unit(db, session_factory):
+    """T347：每个抓取单元只提交一次，且单元开销远低于网络 I/O。"""
+    seed = make_seeds(db, 1, batch="unit-commit")[0]
+    job, detail = make_crawl_job(db, seed_ids=[seed.id])
+    domains = make_harvest_domains(db, seed, 20, job_id=job.id)
+    store = _store(session_factory, job, detail)
+    commits: list[object] = []
+
+    def on_commit(_session: Session) -> None:
+        commits.append(object())
+
+    event.listen(Session, "after_commit", on_commit)
+    started = perf_counter()
+    try:
+        for index, domain in enumerate(domains, start=1):
+            with session_factory() as session:
+                row = session.get(Domain, domain.id)
+                store.record_domain_result(
+                    session,
+                    row,
+                    status="done",
+                    stats_delta={"domains_done": 1},
+                    last_crawled_at=datetime.now(UTC),
+                )
+                # 单元内不隐式提交：状态与统计在调用方事务里一起落盘
+                assert len(commits) == index - 1
+                session.commit()
+            assert len(commits) == index
+    finally:
+        event.remove(Session, "after_commit", on_commit)
+
+    elapsed = perf_counter() - started
+    assert len(commits) == len(domains)  # 每单元恰好一次提交
+    assert elapsed < 1.0, f"20 个抓取单元耗时 {elapsed:.3f}s"
+    assert store.load_stats()["domains_done"] == len(domains)
+    assert store.pending_domain_ids() == []
