@@ -665,6 +665,43 @@ describe('jobCenter store · continue（008 断点续跑）', () => {
     expect(store.recentJobs).toEqual([])
     expect(store.activeJobs[41]).toMatchObject({ status: 'running' })
   })
+
+  it('续跑完成：interrupted → 继续 → 完成，终态通知一次', async () => {
+    const interrupted = jobRow({
+      id: 41,
+      name: '客户线索挖掘',
+      status: 'interrupted',
+      checkpoint_resumable: true,
+      finished_at: '2026-10-15T02:00:00',
+    })
+    stubLists([], [], [interrupted])
+    const store = await freshStore()
+    await store.init()
+    mockedApi.post.mockResolvedValue({ job_id: 41, crawl_job_id: 1 })
+    mockedApi.get.mockResolvedValue(
+      jobRow({ id: 41, name: '客户线索挖掘', status: 'running' }),
+    )
+
+    await store.continueJob(41)
+    await flushPromises()
+    const es = FakeEventSource.instances.find((instance) => instance.url === '/jobs/41/events')!
+    mockedApi.get.mockResolvedValue(
+      jobRow({
+        id: 41,
+        name: '客户线索挖掘',
+        status: 'completed',
+        result: { contacts_created: 2 },
+      }),
+    )
+
+    es.emit('done', { result: { contacts_created: 2 } })
+    await flushPromises()
+
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '客户线索挖掘', type: 'success' }),
+    )
+  })
 })
 
 describe('jobCenter store · resumableJobs（008 可继续列表）', () => {

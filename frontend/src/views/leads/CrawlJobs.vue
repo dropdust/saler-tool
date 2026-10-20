@@ -256,8 +256,11 @@ const continuing = ref(new Set<number>())
 async function continueRow(row: CrawlJobRow) {
   const job = row.job
   if (!job || continuing.value.has(job.id)) return
+  // 先登记在途，避免同型确认的异步窗口内连点
   continuing.value.add(job.id)
   try {
+    // 008 FR-019：同类活跃任务时先确认，不静默并行
+    if (!(await confirmSameTypeLaunch('crawl', '继续挖掘：'))) return
     await store.continueJob(job.id)
     selectedCrawlJobId.value = row.id
     ElMessage.success('已继续')

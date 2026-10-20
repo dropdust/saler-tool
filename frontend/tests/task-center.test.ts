@@ -15,13 +15,19 @@ vi.mock('../src/api/client', () => ({
   sseUrl: (path: string) => path,
 }))
 
+vi.mock('../src/composables/useSameTypeGuard', () => ({
+  confirmSameTypeLaunch: vi.fn(),
+}))
+
 import { api } from '../src/api/client'
+import { confirmSameTypeLaunch } from '../src/composables/useSameTypeGuard'
 import TaskCenter from '../src/components/common/TaskCenter.vue'
 import { i18n } from '../src/i18n'
 import { useJobCenterStore } from '../src/stores/jobCenter'
 import { isAiJobType, jobRoute } from '../src/constants'
 
 const get = vi.mocked(api.get)
+const confirmSameType = vi.mocked(confirmSameTypeLaunch)
 
 function jobRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -87,6 +93,8 @@ function drawerEl(): HTMLElement {
 beforeEach(() => {
   setActivePinia(createPinia())
   document.body.innerHTML = ''
+  confirmSameType.mockReset()
+  confirmSameType.mockResolvedValue(true)
 })
 
 describe('TaskCenter · 顶栏入口', () => {
@@ -600,6 +608,46 @@ describe('TaskCenter · 可继续分组（008）', () => {
     ).click()
     await flushPromises()
 
+    expect(resume).toHaveBeenCalledWith(41)
+  })
+
+  it('同类活跃任务：继续前确认；取消则不请求', async () => {
+    const { wrapper, store } = await mountCenter()
+    store.activeJobs = { 5: jobRow({ id: 5, job_type: 'crawl' }) as never }
+    store.resumableJobs = [
+      jobRow({
+        id: 41,
+        name: '已中断挖掘',
+        status: 'interrupted',
+        checkpoint_resumable: true,
+        finished_at: '2026-10-15T02:00:00',
+      }) as never,
+    ]
+    const resume = vi
+      .spyOn(store, 'continueJob')
+      .mockResolvedValue({ job_id: 41, crawl_job_id: 1 } as never)
+
+    await wrapper.find('[data-test="task-center-trigger"]').trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => {
+      if (!drawerEl()?.querySelector('[data-test="resumable-job"]')) {
+        throw new Error('可继续组尚未渲染')
+      }
+    })
+    const button = () =>
+      drawerEl().querySelector(
+        '[data-test="resumable-job"] [data-test="job-continue"]',
+      ) as HTMLElement
+
+    confirmSameType.mockResolvedValueOnce(false)
+    button().click()
+    await flushPromises()
+    expect(confirmSameType).toHaveBeenCalledWith('crawl', '继续挖掘：')
+    expect(resume).not.toHaveBeenCalled()
+
+    confirmSameType.mockResolvedValueOnce(true)
+    button().click()
+    await flushPromises()
     expect(resume).toHaveBeenCalledWith(41)
   })
 })

@@ -186,6 +186,7 @@ import { Loading } from '@element-plus/icons-vue'
 import StatusTag from './StatusTag.vue'
 import LlmCallsDrawer from './LlmCallsDrawer.vue'
 import { isAiJobType, jobRoute } from '../../constants'
+import { confirmSameTypeLaunch } from '../../composables/useSameTypeGuard'
 import type { JobPayload } from '../../api/types'
 import { parseServerTime, useJobCenterStore } from '../../stores/jobCenter'
 
@@ -246,8 +247,11 @@ const continuing = ref(new Set<number>())
 /** 从断点继续同一任务；守卫失败文案由 api 客户端按服务端回执提示 */
 async function continueJob(job: JobPayload) {
   if (continuing.value.has(job.id)) return
+  // 先登记在途（同型确认是异步的，不能留出连点窗口），取消确认时在 finally 释放
   continuing.value.add(job.id)
   try {
+    // 008 FR-019：同类活跃任务时先确认（沿用页面启动入口的同型守卫口径）
+    if (!(await confirmSameTypeLaunch(job.job_type, '继续挖掘：'))) return
     await store.continueJob(job.id)
     ElMessage.success('已继续')
   } catch {

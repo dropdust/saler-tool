@@ -13,6 +13,10 @@ vi.mock('../src/api/client', () => ({
   sseUrl: (path: string) => path,
 }))
 
+vi.mock('../src/composables/useSameTypeGuard', () => ({
+  confirmSameTypeLaunch: vi.fn().mockResolvedValue(true),
+}))
+
 import { api } from '../src/api/client'
 import CrawlJobs from '../src/views/leads/CrawlJobs.vue'
 import { i18n } from '../src/i18n'
