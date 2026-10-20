@@ -52,6 +52,13 @@ cd frontend && pnpm test && pnpm lint                     # job-center-store / t
 
 预期：SC-007（任意页面 100% 可见、重复 0、≤1 次操作到达结果）；主动取消/已中断不通知（FR-016）。
 
+**验收结论（T245，2026-10-20）**：✅ 通过（`--server` + 临时数据目录 + headless Chrome CDP；截图 `/tmp/saler-accept-t245/notification.png`、`notification-failure.png`）：
+- **V3① 完成通知**：备份任务完成后出现「创建备份 · 任务已完成」通知，不阻塞页面；点击通知从 `#/` 跳回 `#/settings/backup`（FR-014/015）；
+- **V3② 失败通知**：名单导入指向不存在文件 → 「导入客户名单 · ValidationFailed: 文件不存在…」错误通知，含失败原因（FR-014）；
+- **V3④ 刷新不补发**：通知出现后重载页面，2.5s 内 `.el-notification` 数为 0，任务中心「最近完成」仍可回看（FR-016）；
+- **V3③ 主动取消不通知**：由 `job-center-store.test.ts`「主动取消：不通知；迟到的终态事件也不补发」锁定（真机长任务取消需外部检索/AI 前置，本机未配）；
+- **验收中发现并修复**：① 备份页等仅用 `waitFor` 的入口，任务在登记前已终态时既不落位最近组也不通知——`waitFor` 首次发现终态改走 `_finalize(notify=true)`；② 桌面/`--server` 入口 `_build_app` 漏传 `data_dir`，备份/恢复/导出/回灌按 cwd 找不到 `saler.db`——已补接线与单测。
+
 ### V4 中断对账与重新运行（US4 / FR-017~020 / SC-005/006/008）
 
 前置：SQLite 直查可用（`sqlite3 <数据目录>/saler.db`）。步骤：① 启动挖掘任务（待执行域较多，确保运行中）→ 在运行中**直接关闭应用**（Ctrl+C 或杀进程）；② 重启应用（同一数据目录）→ 打开任务中心：核对遗留任务显示「已中断」（不是「运行中」），`SELECT status FROM job WHERE status NOT IN (...)` 无幽灵 running；③ 对该已中断任务点「重新运行」→ 核对创建新任务并从断点继续（已完成域不重复抓取：比对重跑前后 `domain` 表 done 计数增量与 fetched 增量）；④ 明细一致性：`SELECT status FROM crawl_job` 与对应 `job.status` 逐条一致（含构造 failed/cancelled 场景）；⑤ 对不可重跑类型（如 backup）的已中断任务核对按钮缺省、指引文案呈现。

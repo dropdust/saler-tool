@@ -157,7 +157,15 @@ def _build_app(data_dir: Path):
             f"未找到前端产物 {dist}：请先执行 `cd frontend && pnpm build`，"
             "或设置 SALER_DEV_URL 指向 Vite 开发服务器"
         )
-    return create_app(engine=engine, token=token.value, frontend_dist=dist), token.value
+    return (
+        create_app(
+            engine=engine,
+            token=token.value,
+            data_dir=data_dir,
+            frontend_dist=dist,
+        ),
+        token.value,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

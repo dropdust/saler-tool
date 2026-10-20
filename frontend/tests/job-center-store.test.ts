@@ -309,14 +309,20 @@ describe('jobCenter store · 操作层', () => {
     expect(done.result).toEqual({ n: 2 })
   })
 
-  it('waitFor：未跟踪且已终态 → 立即返回详情（不建立孤儿订阅）', async () => {
+  it('waitFor：未跟踪且已终态 → 立即返回详情并提醒一次（不建立孤儿订阅）', async () => {
     const store = await freshStore()
-    mockedApi.get.mockImplementationOnce(async () => jobRow({ id: 7, status: 'completed' }))
+    mockedApi.get.mockResolvedValue(
+      jobRow({ id: 7, name: '创建备份', job_type: 'backup', status: 'completed' }),
+    )
 
     const done = await store.waitFor(7)
 
     expect(done.status).toBe('completed')
     expect(FakeEventSource.instances).toHaveLength(0)
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '创建备份', type: 'success' }),
+    )
   })
 
   it('activeJobOfType：取该类型最新活跃任务；无则 null', async () => {

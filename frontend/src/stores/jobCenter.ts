@@ -298,7 +298,11 @@ export const useJobCenterStore = defineStore('jobCenter', {
       if (existing && isTerminal(existing.status)) return existing
       if (!existing) {
         const detail = await api.get<JobPayload>(`/jobs/${jobId}`)
-        if (isTerminal(detail.status)) return detail
+        if (isTerminal(detail.status)) {
+          // 启动后瞬间完成：waitFor 首次看到的就是终态，按用户动作提醒并落位最近组
+          await this._finalize(detail, true)
+          return this.recentJobs.find((row) => row.id === jobId) ?? detail
+        }
         this.activeJobs[jobId] = detail
         this.ensureSubscribed(jobId)
       } else {

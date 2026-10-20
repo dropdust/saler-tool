@@ -107,7 +107,7 @@ description: "Task list for 统一任务中心与任务后台化"
 
 ### Implementation for User Story 3
 
-- [ ] T245 [US3] 验收（quickstart V3）：按 quickstart 执行完成/失败/取消/刷新四类通知场景；结论勾注（SC-007）→ 回填验收结论
+- [X] T245 [US3] 验收（quickstart V3）：按 quickstart 执行完成/失败/取消/刷新四类通知场景；结论勾注（SC-007）→ 回填验收结论（2026-10-20 实作：真机 `--server` + headless Chrome 覆盖完成/失败/点击跳转/刷新不补发；取消抑制以单测锁定；另修复 `waitFor` 瞬时终态遗漏与桌面入口 `data_dir` 未接线）
 
 **Checkpoint**: US3 完成——用户无需回来盯屏，结果主动找人
 
