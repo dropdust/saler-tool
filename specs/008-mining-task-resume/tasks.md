@@ -86,7 +86,7 @@ description: "Task list for 挖掘任务断点续跑"
 
 ### Implementation for User Story 2
 
-- [ ] T336 [US2] US2 验收（quickstart V2/V3）：执行抓取中断继续、连续 5 次强杀；用 sqlite 核对无 `running` 种子、已完成域名 `last_crawled_at` 不变、`crawl_job.stats` 连续；在 `specs/008-mining-task-resume/quickstart.md` 回填 V2/V3（SC-002/003/004）
+- [X] T336 [US2] US2 验收（quickstart V2/V3）：执行抓取中断继续、连续 5 次强杀；用 sqlite 核对无 `running` 种子、已完成域名 `last_crawled_at` 不变、`crawl_job.stats` 连续；在 `specs/008-mining-task-resume/quickstart.md` 回填 V2/V3（SC-002/003/004）
 
 **Checkpoint**: US2 完成——断点状态真实、精度可信，可承受反复中断
 
