@@ -12,7 +12,7 @@ from saler.api.deps import get_session, paginate, pagination
 from saler.api.errors import conflict, not_found, unprocessable
 from saler.api.serializers import job_to_dict
 from saler.db.models import Job
-from saler.jobs.catalog import get_starter
+from saler.jobs.catalog import get_resumer, get_starter
 from saler.jobs.engine import JOB_STATUSES, TERMINAL_STATUSES
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -150,3 +150,23 @@ async def rerun_job(job_id: int, request: Request, db: Session = Depends(get_ses
     if job.status == "completed":
         raise conflict("任务已完成，无需重新运行", code="already_completed")
     return starter(request, db, job)
+
+
+@router.post("/{job_id}/continue", status_code=202)
+async def continue_job(job_id: int, request: Request, db: Session = Depends(get_session)) -> dict:
+    """从断点继续一个已中断/失败的任务（008 契约 §2）。
+
+    - 仅 `continuable` 类型（本期挖掘）注册了 resumer；
+    - 具体状态/明细/前置条件守卫由 resumer 负责（返回 409 及明确 code）；
+    - 复用原任务记录，不创建新任务。
+    """
+    job = db.get(Job, job_id)
+    if job is None:
+        raise not_found("任务")
+    resumer = get_resumer(job.job_type)
+    if resumer is None:
+        raise conflict(
+            "该任务类型不支持断点继续；请前往相关页面重新发起",
+            code="not_continuable",
+        )
+    return resumer(request, db, job)

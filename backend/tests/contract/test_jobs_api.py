@@ -11,8 +11,16 @@ import json
 
 import httpx
 
-from saler.db.models import Job
+from saler.db.models import CrawlJob, Job
 from tests.conftest import wait_job
+from tests.fixtures.crawl_resume import (
+    interrupt_crawl,
+    make_crawl_job,
+    make_harvest_domains,
+    make_seeds,
+)
+from tests.fixtures.fakes.fetcher_fake import FakeFetcher
+from tests.fixtures.fakes.search_fake import FakeSearchProvider
 
 
 def _seed_jobs(session_factory, specs: list[tuple[str, str]]) -> list[int]:
@@ -251,3 +259,100 @@ def test_rerun_failed_harvest_after_fix_end_to_end(client, session_factory, tmp_
     assert rerun["id"] != original["id"]
     with session_factory() as db:  # params 不进 API 负载 → 落库侧核对"原样重建"
         assert db.get(Job, rerun["id"]).params["path"] == str(harvest)
+
+
+# ---------- 008 断点续跑（契约 §2） ----------
+
+
+def _interrupted_crawl(session_factory, *, seed_pending: bool = True):
+    with session_factory() as db:
+        seed = make_seeds(db, 1, batch="continue")[0]
+        if not seed_pending:
+            seed.status = "done"
+            db.commit()
+        job, detail = make_crawl_job(db, seed_ids=[seed.id])
+        domain = make_harvest_domains(db, seed, 1, job_id=job.id)[0]
+        interrupt_crawl(session_factory, job.id, detail.id)
+        return job.id, detail.id, seed.id, seed.query, domain.homepage_url
+
+
+def _patch_continue_pipeline(monkeypatch, *, query: str, url: str):
+    search = FakeSearchProvider({query: [{"url": url}]})
+    fetcher = FakeFetcher(
+        {url: '<html><body><p>info@resume.example</p></body></html>'}
+    )
+    monkeypatch.setattr(
+        "saler.api.routes.crawl.resolve_search_chain",
+        lambda db, config, session_factory=None: search,
+    )
+    monkeypatch.setattr("saler.api.routes.crawl.Fetcher", lambda **_kwargs: fetcher)
+    return search, fetcher
+
+
+def test_continue_missing_job_404(client):
+    assert client.post("/api/v1/jobs/404/continue").status_code == 404
+
+
+def test_continue_type_without_resumer_409(client, session_factory):
+    (job_id,) = _seed_jobs(session_factory, [("backup", "interrupted")])
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+    assert resp.status_code == 409, resp.text
+    body = resp.json()
+    assert body["code"] == "not_continuable"
+    assert "不支持断点继续" in body["message"]
+
+
+def test_continue_completed_409(client, session_factory):
+    (job_id,) = _seed_jobs(session_factory, [("crawl", "completed")])
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+    assert resp.status_code == 409 and resp.json()["code"] == "not_resumable"
+    assert "已完成" in resp.json()["message"]
+
+
+def test_continue_cancelled_409(client, session_factory):
+    (job_id,) = _seed_jobs(session_factory, [("crawl", "cancelled")])
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+    assert resp.status_code == 409 and resp.json()["code"] == "not_resumable"
+    assert "取消" in resp.json()["message"]
+
+
+def test_continue_running_409(client, session_factory):
+    (job_id,) = _seed_jobs(session_factory, [("crawl", "running")])
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+    assert resp.status_code == 409 and resp.json()["code"] == "not_resumable"
+    assert "正在运行" in resp.json()["message"]
+
+
+def test_continue_requires_search_channel_when_pending_seed(
+    client, session_factory, monkeypatch
+):
+    job_id, detail_id, _seed_id, _query, _url = _interrupted_crawl(session_factory)
+    monkeypatch.setattr(
+        "saler.api.routes.crawl.resolve_search_chain",
+        lambda db, config, session_factory=None: None,
+    )
+
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["code"] == "search_not_configured"
+    with session_factory() as db:
+        assert db.get(Job, job_id).status == "interrupted"
+        assert db.get(CrawlJob, detail_id).status == "interrupted"
+
+
+def test_continue_success_reuses_same_ids(client, session_factory, monkeypatch):
+    job_id, detail_id, _seed_id, query, url = _interrupted_crawl(session_factory)
+    _patch_continue_pipeline(monkeypatch, query=query, url=url)
+
+    resp = client.post(f"/api/v1/jobs/{job_id}/continue")
+
+    assert resp.status_code == 202, resp.text
+    assert resp.json() == {"job_id": job_id, "crawl_job_id": detail_id}
+    job = wait_job(client, job_id)
+    assert job["status"] == "completed"
+    detail = client.get(f"/api/v1/crawl/jobs/{detail_id}").json()
+    assert detail["status"] == "completed"
+    with session_factory() as db:
+        assert db.query(Job).count() == 1
+        assert db.query(CrawlJob).count() == 1

@@ -67,6 +67,15 @@ def test_rerunnable_types_all_have_registered_starter_and_vice_versa():
     assert registered == declared == EXPECTED_RERUNNABLE
 
 
+def test_continuable_types_all_have_registered_resumer_and_vice_versa():
+    """008：续跑声明与 resumer 注册双向一致（防目录/路由漂移）。"""
+    import saler.api.main  # noqa: F401 - 路由模块 import 时注册 resumer
+
+    declared = {key for key, meta in catalog.JOB_TYPES.items() if meta.continuable}
+    registered = {key for key in catalog.JOB_TYPES if catalog.get_resumer(key) is not None}
+    assert registered == declared == EXPECTED_CONTINUABLE
+
+
 def test_starter_registry_roundtrip():
     def _starter(request, db, original):  # noqa: ANN001, ARG001
         return {"job_id": 1}

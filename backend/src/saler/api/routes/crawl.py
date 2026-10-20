@@ -175,6 +175,10 @@ def start_crawl_job(
 
 def _continue_crawl(request: Request, db: Session, job) -> dict:
     """续跑 starter（008 契约 §2）：复用原 Task/CrawlJob，只做未完成工作。"""
+    manager = request.app.state.job_manager
+    if manager.is_active(job.id):
+        raise ApiError(409, "already_running", "任务已在执行中，请勿重复继续")
+
     if job.status not in ("interrupted", "failed"):
         if job.status == "completed":
             message = "任务已完成，无需继续"
@@ -185,10 +189,6 @@ def _continue_crawl(request: Request, db: Session, job) -> dict:
         else:
             message = f"当前状态（{job.status}）不支持继续"
         raise ApiError(409, "not_resumable", message)
-
-    manager = request.app.state.job_manager
-    if manager.is_active(job.id):
-        raise ApiError(409, "already_running", "任务已在执行中，请勿重复继续")
 
     detail = (
         db.get(CrawlJob, job.ref_id)
