@@ -82,7 +82,7 @@ description: "Task list for 挖掘任务断点续跑"
 
 - [X] T333 [P] [US2] 启动对账自愈（红→绿，依赖 T325）：`backend/src/saler/jobs/reconcile.py`——全部 `seed.status='running'` → `'pending'`；非终态 Job 若关联 CrawlJob 已终态则镜像状态/`result`/`finished_at`（`progress.phase='done'`），否则 Job + CrawlJob → `interrupted`；为中断 crawl 重算并写入 progress 摘要（`phase`/`seeds_processed`/`total_seeds`/`fetched_domains`/`total_domains`/`interrupted`）；报告增 `seeds_reset`/`jobs_mirrored`；保持幂等与终态不动；扩展 `backend/tests/unit/test_jobs_reconcile.py`（种子复位、终态镜像、摘要、幂等）→ **红→绿**（FR-010/014、SC-003/008）
 - [X] T334 [US2] 断点摘要展示（红→绿，依赖 T331/T333）：`frontend/src/stores/jobCenter.ts` 增 `checkpointSummary(job)`（阶段/已完成/剩余，缺失 progress 时回退）；`frontend/src/components/common/TaskCenter.vue` 对 interrupted/failed 任务展示摘要；扩展 `frontend/tests/job-center-store.test.ts` / `frontend/tests/task-center.test.ts`（检索/抓取两阶段文案、缺失字段回退）→ **红→绿**（FR-011、SC-008）
-- [ ] T335 [US2] 多次中断与竞态集成（红→绿，依赖 T329/T333）：扩展 `backend/tests/integration/test_crawl_resume_flow.py`——5 次中断/继续循环、遗留 `running` 种子自愈、明细 `completed` 而台账 `running` 的镜像、终态不误标；断言永久卡住/跳过 0、统计不翻倍、记录唯一 → **红→绿**（FR-006/010/014、SC-003/004）
+- [X] T335 [US2] 多次中断与竞态集成（红→绿，依赖 T329/T333）：扩展 `backend/tests/integration/test_crawl_resume_flow.py`——5 次中断/继续循环、遗留 `running` 种子自愈、明细 `completed` 而台账 `running` 的镜像、终态不误标；断言永久卡住/跳过 0、统计不翻倍、记录唯一 → **红→绿**（FR-006/010/014、SC-003/004）
 
 ### Implementation for User Story 2
 

@@ -10,7 +10,7 @@ import pytest
 
 from saler.api.errors import ApiError
 from saler.api.routes.crawl import _continue_crawl
-from saler.db.models import CrawlJob, Domain, Job, Seed
+from saler.db.models import Company, Contact, CrawlJob, Domain, Job, Seed
 from saler.jobs.engine import TERMINAL_STATUSES, JobManager
 from tests.fixtures.crawl_resume import (
     interrupt_crawl,
@@ -138,3 +138,100 @@ def test_continue_rejects_cancelled_job(session_factory, db):
         _continue_crawl(_request(manager, session_factory), db, job)
     assert exc.value.status == 409
     assert exc.value.code == "not_resumable"
+
+
+TERMINAL_DOMAIN = ("done", "no_contact", "failed")
+
+
+class _CrashAfterFetcher(FakeFetcher):
+    """处理 `crash_after` 个域名后抛错，模拟进程在抓取中途退出。"""
+
+    def __init__(self, pages: dict[str, str], crash_after: int) -> None:
+        super().__init__(pages)
+        self.crash_after = crash_after
+
+    async def fetch(self, url: str, **kwargs):
+        if len(self.calls) >= self.crash_after:
+            raise RuntimeError("simulated process crash")
+        return await super().fetch(url, **kwargs)
+
+
+async def _wait_inactive(manager: JobManager, job_id: int) -> None:
+    for _ in range(200):
+        if not manager.is_active(job_id):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("任务协程未在超时内退出")
+
+
+async def test_multiple_interruptions_converge_without_duplicates(
+    session_factory, db, monkeypatch
+):
+    seed = make_seeds(db, 1, batch="multi")[0]
+    job, detail = make_crawl_job(
+        db,
+        seed_ids=[seed.id],
+        config={
+            "concurrency": 1,
+            "per_host_delay_s": 0,
+            "max_pages_per_site": 1,
+            "max_attempts": 1,
+            "respect_robots": False,
+        },
+    )
+    urls = [f"https://multi-{index}.example/" for index in range(12)]
+    pages = {url: BETA_HOME for url in urls}
+    search = FakeSearchProvider(
+        {seed.query: [{"url": url, "title": f"Multi {index}"} for index, url in enumerate(urls)]}
+    )
+    monkeypatch.setattr(
+        "saler.api.routes.crawl.resolve_search_chain",
+        lambda db, config, session_factory=None: search,
+    )
+    current: dict[str, object] = {}
+    monkeypatch.setattr(
+        "saler.api.routes.crawl.Fetcher", lambda **_kwargs: current["fetcher"]
+    )
+    manager = JobManager(session_factory)
+    job_id, detail_id = job.id, detail.id
+    interrupt_crawl(session_factory, job_id, detail_id)
+
+    for _cycle in range(5):
+        with session_factory() as check:
+            terminal_before = {
+                row[0]
+                for row in check.query(Domain.homepage_url)
+                .filter(Domain.status.in_(TERMINAL_DOMAIN))
+                .all()
+            }
+        fetcher = _CrashAfterFetcher(pages, crash_after=2)
+        current["fetcher"] = fetcher
+        db.expire_all()
+        job = db.get(Job, job_id)
+        assert job is not None
+        _continue_crawl(_request(manager, session_factory), db, job)
+        assert await _wait_terminal(session_factory, job_id) == "failed"
+        await _wait_inactive(manager, job_id)
+        assert not (set(fetcher.calls) & terminal_before)
+        interrupt_crawl(session_factory, job_id, detail_id)
+
+    current["fetcher"] = FakeFetcher(pages)
+    db.expire_all()
+    job = db.get(Job, job_id)
+    assert job is not None
+    _continue_crawl(_request(manager, session_factory), db, job)
+    assert await _wait_terminal(session_factory, job_id, timeout=30) == "completed"
+    await _wait_inactive(manager, job_id)
+
+    with session_factory() as check:
+        assert check.query(Job).count() == 1
+        assert check.query(CrawlJob).count() == 1
+        detail = check.get(CrawlJob, detail_id)
+        assert detail is not None and detail.status == "completed"
+        assert check.query(Domain).filter(Domain.status == "pending").count() == 0
+        assert check.query(Domain).count() == 12
+        assert check.query(Company).count() == 12
+        assert check.query(Contact).count() == 12
+        assert detail.stats["domains_done"] == 12
+        assert detail.stats["pages_fetched"] == 12
+        assert detail.stats["contacts_created"] == 12
