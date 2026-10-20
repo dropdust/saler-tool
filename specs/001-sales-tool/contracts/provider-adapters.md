@@ -18,6 +18,7 @@
 | `timeout` / `network` | 网络问题 | 指数退避重试 |
 | `blocked` | 被目标风控/拒答（检索特有） | 切备用渠道/降速 |
 | `parse` | 页面结构变化/解析失败（网页端检索特有；004） | 立即切换下一渠道（不可重试） |
+| `invalid_request` | 请求不合法（查询为空/超长、字段非法、请求体过大；007） | 立即失败，不重试 |
 | `invalid_output` | 输出不符合 schema（LLM 特有） | 携带校验错误重试（有限次） |
 | `recipient_rejected` | 收件人被拒（发送特有） | 记入台账标记失败，不重试 |
 | `server` | 对端 5xx / 响应体异常（如缺 `choices` 的空壳响应） | 退避重试 |
@@ -102,12 +103,20 @@ class SearchProvider(Protocol):
 - 结果去重、平台站过滤（目录站/社媒平台）在任务层完成，适配器保持简单。
 
 **004 增量：免密钥渠道与安全失败纪律**（详见 [004 契约](../../004-search-channel-expansion/contracts/search-channel-expansion-contract.md)）：
-- 类型清单（共 9）：需密钥 `brave/serper/tavily`；免密钥 `bing_html`（RSS 形态优先 + HTML 回退）、`baidu_html`（`mu` 离线还原、cookie 与 UA 配对）、`mojeek_html`、`google_html`（`/url?q=` 离线、`/goto` 跟随一次）、`wikipedia`（官方 API、描述性 UA）、`ddg_html`（既有兜底、lite 回退一次）。
+- 类型清单（共 9；007 增至 10，见下）：需密钥 `brave/serper/tavily`；免密钥 `bing_html`（RSS 形态优先 + HTML 回退）、`baidu_html`（`mu` 离线还原、cookie 与 UA 配对）、`mojeek_html`、`google_html`（`/url?q=` 离线、`/goto` 跟随一次）、`wikipedia`（官方 API、描述性 UA）、`ddg_html`（既有兜底、lite 回退一次）。
 - **错误矩阵增 `parse`**；**空结果纪律**：命中风控标记 → `blocked`；结构正常确无结果 → 合法空 `[]`；容器整体缺失/无法区分 → `blocked`（绝不写脏数据）。
 - **链接还原通则**：包装链接一律还原为目标地址（百度 `mu`/`data-landurl`、Bing `ck/a` base64url、DDG `uddg` 离线；Google `/goto` 签名跟随一次）；不可还原 → 丢弃该条，MUST NOT 写入包装链接。
 - **预置元数据**：注册 manifest 增可选 `preset`（endpoint/note/apply_url/access_mode ∈ {official_api, html}/market/risk）；`needs_key` 为派生值（`secret_fields` 非空）；`GET /search/presets` 由注册表派生。
 - **运行时记账**（测试与任务同口径）：每次渠道调用尝试 `used_today` +1（按日重置）；成功 `healthy` 且清空最近失败；失败 `failing` + `last_error_kind/at`。
 - **节流**：网页渠道引擎级最小间隔（默认 2.0s + 0~1.5s 抖动；渠道 `params.interval_s` 可调、≤0 显式关闭）；浏览器 UA 池轮换（百度 cookie/UA 配对；Wikipedia 描述性 UA）。
+
+**007 增量：DeepSeek 搜索（官方 API）**（详见 [007 契约](../../007-deepseek-search-channel/contracts/deepseek-search-contract.md)）：
+- 类型清单 9 → 10：新增需密钥 `deepseek`；`POST {base}/v1/tools/search`，`Authorization: Bearer <key>`；默认 `https://api.deepseek.com`，端点可覆盖（代理网关/镜像）。
+- 请求：`query` 原样透传（`site:`/`-site:`/`"短语"`/`lang:`/`after:`/`before:` 不改写）；`count` 1–50（超出截断）；`need_content=false`（不取正文）；`ori_question`/`localization` 不发送。
+- 响应：`results[]` → `SearchItem{title,url,snippet}`；无 `url` 条目丢弃；短摘要缺失用 `summary` 兜底；保持服务商顺序；`results=[]` 为合法零结果（不切换、不写数据）。
+- 错误：400/404/413→`invalid_request`；408/504→`timeout`；401/403→`auth`；402→`quota`；429→`rate_limit`；5xx→`server`；其余沿用通用约定。
+- 预置元数据：`apply_url=https://platform.deepseek.com/api_keys`；`note` 含 5 元/1,000 次成功请求、失败/无结果/超时不收费、当前免费政策以官方公告为准、搜索限流约 100 次/秒；`risk` 含 402/计费/密钥共用提示；`access_mode=official_api`。
+- 记账/故障转移沿用 004 契约；无数据库迁移、无新增依赖。
 
 ## 3. 邮件发送（Mail）适配器
 

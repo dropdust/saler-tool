@@ -113,7 +113,7 @@ description: "Task list for 新增 DeepSeek 搜索检索渠道"
 
 **Purpose**: 契约同步、文档、全量回归与一致性审查
 
-- [ ] T318 [P] 基础契约同步（宪法"契约变更必须同步"；contract §9）：`specs/001-sales-tool/contracts/provider-adapters.md`——通用错误表增 `invalid_request`；§2 检索类型清单 9→10，补 `deepseek`（端点/鉴权/错误映射/空结果纪律）；`specs/001-sales-tool/contracts/local-api.md`——检索渠道节注明类型集合由 registry 派生（含 007 的 `deepseek`），无新增端点；`specs/001-sales-tool/quickstart.md`——检索前置说明补 DeepSeek 搜索（官方 API，按成功请求计费）
+- [X] T318 [P] 基础契约同步（宪法"契约变更必须同步"；contract §9）：`specs/001-sales-tool/contracts/provider-adapters.md`——通用错误表增 `invalid_request`；§2 检索类型清单 9→10，补 `deepseek`（端点/鉴权/错误映射/空结果纪律）；`specs/001-sales-tool/contracts/local-api.md`——检索渠道节注明类型集合由 registry 派生（含 007 的 `deepseek`），无新增端点；`specs/001-sales-tool/quickstart.md`——检索前置说明补 DeepSeek 搜索（官方 API，按成功请求计费）→ **完成；三处与 007 契约一致**
 - [ ] T319 [P] 用户手册更新：`docs/user-guide.md` §5.2.2 官方 API 行补"DeepSeek 搜索（新）"与计费要点（5 元/1,000 次成功请求；失败/无结果不收费；当前免费以官方公告为准）；补充"测试会消耗一次请求"提示；核对指引与当前 10 类型集合一致（FR-018/FR-019）
 - [ ] T320 回归与一致性：全量测试绿（`cd backend && uv run pytest -q && uv run ruff check src tests`；`cd frontend && pnpm test && pnpm lint && pnpm build`）；运行 `/speckit-analyze` 核对 FR/SC 覆盖；quickstart V1~V6 结论齐全；`checklists/requirements.md` 无未决项；确认零新增依赖、无迁移、密钥未入库
 
