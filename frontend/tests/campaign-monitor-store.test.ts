@@ -52,6 +52,7 @@ function sendJob(overrides: Record<string, unknown> = {}) {
     finished_at: null,
     can_pause: true,
     rerunnable: false,
+    checkpoint_resumable: false,
     ...overrides,
   }
 }

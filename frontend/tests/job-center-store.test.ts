@@ -67,6 +67,7 @@ function jobRow(overrides: Record<string, unknown> = {}) {
     finished_at: null,
     can_pause: true,
     rerunnable: true,
+    checkpoint_resumable: false,
     ...overrides,
   }
 }

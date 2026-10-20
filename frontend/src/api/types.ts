@@ -23,6 +23,8 @@ export interface JobPayload {
   /** 任务能力（目录派生，005 契约 §4）：前端据此渲染暂停/重跑按钮 */
   can_pause: boolean
   rerunnable: boolean
+  /** 008 断点续跑：可"继续同一任务"（仅挖掘；interrupted/failed 时为 true） */
+  checkpoint_resumable: boolean
 }
 
 export interface GraphNode {
@@ -179,16 +181,29 @@ export interface ContactRow {
   created_at: string | null
 }
 
+export interface CrawlJobJobSummary {
+  id: number
+  status: string
+  checkpoint_resumable: boolean
+  progress: Record<string, unknown>
+}
+
 export interface CrawlJobRow {
   id: number
   name: string | null
-  scope: { seed_ids?: number[] | null }
+  scope: {
+    mode?: 'explicit' | 'all_pending' | 'legacy_pending'
+    seed_ids?: number[] | null
+    requested_seed_ids?: number[] | null
+  }
   config: Record<string, unknown>
   status: string
   stats: Record<string, number>
   started_at: string | null
   finished_at: string | null
   created_at: string | null
+  /** 008：关联任务摘要（任务中心同一任务；详情/列表批量返回，找不到为 null） */
+  job?: CrawlJobJobSummary | null
 }
 
 export interface SearchProviderRow {

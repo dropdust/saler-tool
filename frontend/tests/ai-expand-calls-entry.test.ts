@@ -78,6 +78,7 @@ function jobPayload(overrides: Partial<JobPayload> = {}): JobPayload {
     finished_at: null,
     can_pause: false,
     rerunnable: false,
+    checkpoint_resumable: false,
     ...overrides,
   }
 }
