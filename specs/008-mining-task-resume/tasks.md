@@ -32,7 +32,7 @@ description: "Task list for 挖掘任务断点续跑"
 **Purpose**: 基线核对、规格工件入库、共享测试夹具
 
 - [X] T322 基线核对与规格工件入库：在 `backend/` 运行 `uv run pytest -q` 与 `uv run ruff check src tests`，在 `frontend/` 运行 `pnpm test` 与 `pnpm lint`，记录基线；将 `specs/008-mining-task-resume/` 全部工件（spec/plan/research/data-model/contracts/quickstart/tasks/checklists）提交；隔离 `.agents/`、`agent_space/`、`chanzi.png`、`docs/commercialization.md` 等无关未跟踪文件，禁止 `git add -A`
-- [ ] T323 [P] 共享测试夹具：新建 `backend/tests/fixtures/crawl_resume.py`——`make_seeds(db, n)`、`make_harvest_domains(db, seed, n)`、`interrupt_crawl(session_factory, job_id, crawl_job_id, *, phase)`（把 Job/CrawlJob 置 interrupted、把中断种子置 running）、`scope_ids(detail)`；供 `backend/tests/unit/test_crawl_checkpoint.py`、`backend/tests/integration/test_crawl_resume_flow.py` 复用（书写即绿）
+- [X] T323 [P] 共享测试夹具：新建 `backend/tests/fixtures/crawl_resume.py`——`make_seeds(db, n)`、`make_harvest_domains(db, seed, n)`、`interrupt_crawl(session_factory, job_id, crawl_job_id, *, phase)`（把 Job/CrawlJob 置 interrupted、把中断种子置 running）、`scope_ids(detail)`；供 `backend/tests/unit/test_crawl_checkpoint.py`、`backend/tests/integration/test_crawl_resume_flow.py` 复用（书写即绿）
 
 ---
 
