@@ -192,6 +192,6 @@ curl -s -H "X-App-Token: $TOKEN" http://127.0.0.1:8620/api/v1/crawl/jobs/<CRAWL_
 | V1 检索中断继续 | ✅ 通过（自动化） | `pytest tests/integration/test_crawl_resume_flow.py tests/unit/test_crawl_engine.py tests/unit/test_crawl_checkpoint.py tests/contract/test_jobs_api.py` 52 passed：done 种子不重搜、running 种子可拾取、范围外不处理、统计累计；本机无检索渠道，真实检索强杀路径由 V2 的进程边界与上述确定性用例共同覆盖 |
 | V2 抓取中断继续 | ✅ 通过（真机） | `/tmp/saler-accept-008/acceptance.json`：抓取 6/200 时强杀 → 重启显示 `interrupted` 且 `checkpoint_resumable=true` → `continue` 复用同一 job/crawl id → 200/200 done、已完成域名重抓 0、pending 0、crawl job/detail 各 1 条；日志 `server1.log` / `server2.log` |
 | V3 连续 5 次中断 | ✅ 通过（自动化 5 轮 + V2 真机进程边界） | `test_multiple_interruptions_converge_without_duplicates`：5 轮「处理 2 个域名后模拟崩溃→interrupted→继续」后健康续跑，12 个域名/公司/联系方式各 1 条、pending 0、每轮终态域名 0 重抓、stats 与不中断运行一致；真实进程强杀/重启/继续由 V2 的 `--server` 证据覆盖（`/tmp/saler-accept-008/acceptance.json`） |
-| V4 入口与通知 | 待回填 | — |
-| V5 安全边界 | 待回填 | — |
+| V4 入口与通知 | ✅ 通过（组件级真实渲染 + 后端契约） | `task-center.test.ts` 30 项：置顶「可继续」分组、与最近组去重、断点摘要、继续/重跑/无按钮矩阵、连点防抖、同类确认；`crawl-jobs-resume.test.ts` 3 项：挖掘页范围快照/断点摘要/行内继续；`job-center-store.test.ts` 49 项：窗口外可继续仍可见、续跑完成通知一次、成功后迁移活跃；后端 continue 成功/守卫与 V2 真机证据 |
+| V5 安全边界 | ✅ 通过（自动化 + 设计约束） | 启动不自动续跑：`test_create_app_runs_reconcile` 断言对账后 `job_manager.is_active=False`；连点只一次：`task-center.test.ts`「继续连点两次只发一次请求」+ 服务端 `already_running` 守卫；范围隔离：`test_fetch_scope_uses_work_set_and_skips_terminal` / 多轮中断集成；同类确认：`task-center.test.ts`「同类活跃任务：继续前确认」；应用启动只做对账，无检索/抓取调用 |
 | V6 失败/异常路径 | 待回填 | — |

@@ -164,7 +164,11 @@ def test_create_app_runs_reconcile(engine, session_factory, data_dir):
         db.add(_job("running"))
         db.commit()
 
-    create_app(engine=engine, session_factory=session_factory, token="t", data_dir=data_dir)
+    app = create_app(engine=engine, session_factory=session_factory, token="t", data_dir=data_dir)
 
     with session_factory() as db:
-        assert db.query(Job).one().status == "interrupted"
+        job = db.query(Job).one()
+        assert job.status == "interrupted"
+        job_id = job.id
+    # 008：启动只收口状态，绝不自动续跑（外部调用必须由用户主动触发）
+    assert app.state.job_manager.is_active(job_id) is False

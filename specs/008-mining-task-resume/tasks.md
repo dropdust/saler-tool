@@ -107,7 +107,7 @@ description: "Task list for 挖掘任务断点续跑"
 
 ### Implementation for User Story 3
 
-- [ ] T341 [US3] US3 验收（quickstart V4/V5）：任务中心与挖掘页入口、暂不继续、终态通知一次、无自动续跑、双击只执行一次、范围隔离；在 `specs/008-mining-task-resume/quickstart.md` 回填 V4/V5（SC-005/006/007/008/010）
+- [X] T341 [US3] US3 验收（quickstart V4/V5）：任务中心与挖掘页入口、暂不继续、终态通知一次、无自动续跑、双击只执行一次、范围隔离；在 `specs/008-mining-task-resume/quickstart.md` 回填 V4/V5（SC-005/006/007/008/010）
 
 **Checkpoint**: US3 完成——中断任务可发现、可一键继续、结果有提醒
 
