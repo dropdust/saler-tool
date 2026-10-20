@@ -235,14 +235,15 @@ describe('检索渠道 · 风险透明（T221 / FR-017/018）', () => {
     expect(text).toContain('限流') // rate_limit 中文映射
   })
 
-  it('失败原因映射全表（blocked/parse/timeout/auth/quota + null）', async () => {
+  it('失败原因映射全表（blocked/parse/timeout/auth/quota/invalid_request + null）', async () => {
     const kinds: Array<[number, string | null]> = [
       [1, 'blocked'],
       [2, 'parse'],
       [3, 'timeout'],
       [4, 'auth'],
       [5, 'quota'],
-      [6, null],
+      [6, 'invalid_request'],
+      [7, null],
     ]
     stubProviders(
       kinds.map(([id, kind]) =>
@@ -250,7 +251,7 @@ describe('检索渠道 · 风险透明（T221 / FR-017/018）', () => {
       ),
     )
     const text = (await mountList()).text()
-    for (const label of ['风控封禁', '解析失败', '网络', '密钥', '额度', '异常']) {
+    for (const label of ['风控封禁', '解析失败', '网络', '密钥', '额度', '请求不合法', '异常']) {
       expect(text).toContain(label)
     }
   })
@@ -269,6 +270,10 @@ describe('检索渠道 · 指引文案（T222 / FR-019）', () => {
     const text = wrapper.text()
     expect(text).toContain('尽力而为')
     expect(text).toContain('失败自动切换')
+    expect(text).toContain('DeepSeek')
+    expect(text).toContain('按成功请求计费')
+    expect(text).toContain('测试会发起一次真实检索请求')
+    expect(text).toContain('可能计费')
     expect(text).not.toContain('均不可用')
   })
 })

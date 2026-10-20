@@ -69,7 +69,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="官方 API 渠道（稳定、需密钥）：Serper（注册最简）→ Brave → Tavily。免密钥网页渠道（尽力而为、受风控影响、失败自动切换、合规责任自担）：Bing → Wikipedia → 百度 → Mojeek → DuckDuckGo → Google。"
+        title="官方 API 渠道（稳定、需密钥）：DeepSeek 搜索（按成功请求计费）→ Serper（注册最简）→ Brave → Tavily。免密钥网页渠道（尽力而为、受风控影响、失败自动切换、合规责任自担）：Bing → Wikipedia → 百度 → Mojeek → DuckDuckGo → Google。提示：渠道测试会发起一次真实检索请求，非免费期可能计费。"
       />
     </el-card>
 
@@ -190,6 +190,7 @@ const ERROR_KIND_LABELS: Record<string, string> = {
   timeout: '网络',
   auth: '密钥',
   quota: '额度',
+  invalid_request: '请求不合法',
 }
 
 function errorKindLabel(kind: string | null | undefined): string {

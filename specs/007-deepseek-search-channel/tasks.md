@@ -83,7 +83,7 @@ description: "Task list for 新增 DeepSeek 搜索检索渠道"
 
 ### Implementation for User Story 2
 
-- [ ] T313 [US2] 前端失败标签与指引（红→绿）：`frontend/src/views/settings/SearchProviders.vue`——`ERROR_KIND_LABELS` 增 `invalid_request: '请求不合法'`；页面指引 alert 补 `DeepSeek 搜索（官方 API，按成功请求计费）` 与"测试会发起一次真实检索请求（非免费期可能计费）"提示；扩展 `frontend/tests/search-providers.test.ts`——构造 `last_error_kind="invalid_request"` 行断言显示"请求不合法"、指引文案含 DeepSeek 与测试计费提示（FR-014/FR-016/FR-018）→ 先红后绿；`pnpm test && pnpm lint` 全绿
+- [X] T313 [US2] 前端失败标签与指引（红→绿）：`frontend/src/views/settings/SearchProviders.vue`——`ERROR_KIND_LABELS` 增 `invalid_request: '请求不合法'`；页面指引 alert 补 `DeepSeek 搜索（官方 API，按成功请求计费）` 与"测试会发起一次真实检索请求（非免费期可能计费）"提示；扩展 `frontend/tests/search-providers.test.ts`——构造 `last_error_kind="invalid_request"` 行断言显示"请求不合法"、指引文案含 DeepSeek 与测试计费提示（FR-014/FR-016/FR-018）→ **2 项红→绿；前端 243 passed + lint clean**
 - [ ] T314 [US2] 验收（[quickstart.md](quickstart.md) V2/V3/V6）：执行 V2 错误矩阵（T311 输出 + 路由级 402/429 注入）、V3 预置/注册核对、V6 前端标签与文档一致性；记录证据（截图/测试摘要）并勾注 quickstart；核对添加/编辑信息卡可见申请地址/计费/市场/风险/测试提示（SC-002/SC-006）
 
 **Checkpoint**: US2 完成——费用与失败原因透明，用户可按类别处置
