@@ -10,10 +10,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from saler.api.main import create_app
-from saler.db.models import CrawlJob, Job
+from saler.db.models import CrawlJob, Job, Seed
 from saler.jobs.reconcile import reconcile_interrupted_jobs
+from tests.fixtures.crawl_resume import make_crawl_job, make_harvest_domains, make_seeds
 
 DONE_AT = datetime(2026, 10, 15, 1, 0, tzinfo=UTC)
+ZERO_REPORT = {"jobs": 0, "crawl_jobs": 0, "seeds_reset": 0, "jobs_mirrored": 0}
 
 
 def _job(status: str, *, ref_type: str | None = None, ref_id: int | None = None) -> Job:
@@ -27,6 +29,8 @@ def test_non_terminal_jobs_become_interrupted_with_finished_at(session_factory):
 
     report = reconcile_interrupted_jobs(session_factory)
     assert report["jobs"] == 3
+    assert report["seeds_reset"] == 0
+    assert report["jobs_mirrored"] == 0
     with session_factory() as db:
         rows = db.query(Job).order_by(Job.id).all()
     assert [row.status for row in rows] == ["interrupted"] * 3
@@ -42,7 +46,7 @@ def test_terminal_jobs_untouched(session_factory):
             db.add(job)
         db.commit()
 
-    assert reconcile_interrupted_jobs(session_factory) == {"jobs": 0, "crawl_jobs": 0}
+    assert reconcile_interrupted_jobs(session_factory) == ZERO_REPORT
     with session_factory() as db:
         rows = db.query(Job).order_by(Job.id).all()
     assert [row.status for row in rows] == list(statuses)
@@ -64,14 +68,21 @@ def test_crawl_job_detail_follows_only_when_non_terminal(session_factory):
         )
         db.commit()
         record_id, settled_id = record.id, settled.id
+        settled_job_id = (
+            db.query(Job).filter_by(ref_type="crawl_job", ref_id=settled_id).one().id
+        )
 
     report = reconcile_interrupted_jobs(session_factory)
-    assert report == {"jobs": 3, "crawl_jobs": 1}
+    assert report["jobs"] == 2  # 两个无终态明细的任务 → interrupted
+    assert report["crawl_jobs"] == 1
+    assert report["jobs_mirrored"] == 1  # 终态明细把台账镜像为 cancelled
     with session_factory() as db:
         followed = db.get(CrawlJob, record_id)
         untouched = db.get(CrawlJob, settled_id)
+        mirrored = db.get(Job, settled_job_id)
     assert followed.status == "interrupted" and followed.finished_at is not None
     assert untouched.status == "cancelled" and untouched.finished_at is None
+    assert mirrored.status == "cancelled" and mirrored.finished_at is not None
 
 
 def test_idempotent_and_keeps_first_finished_at(session_factory):
@@ -83,9 +94,68 @@ def test_idempotent_and_keeps_first_finished_at(session_factory):
     with session_factory() as db:
         stamp = db.query(Job).one().finished_at
 
-    assert reconcile_interrupted_jobs(session_factory) == {"jobs": 0, "crawl_jobs": 0}
+    assert reconcile_interrupted_jobs(session_factory) == ZERO_REPORT
     with session_factory() as db:
         assert db.query(Job).one().finished_at == stamp
+
+
+def test_running_seed_reset_to_pending(session_factory, db):
+    seeds = make_seeds(db, 2, batch="reset")
+    seeds[0].status = "running"
+    db.commit()
+
+    report = reconcile_interrupted_jobs(session_factory)
+
+    assert report["seeds_reset"] == 1
+    with session_factory() as check:
+        assert check.get(Seed, seeds[0].id).status == "pending"
+        assert check.get(Seed, seeds[1].id).status == "pending"
+
+
+def test_terminal_crawl_detail_mirrors_job(session_factory, db):
+    job, detail = make_crawl_job(db, seed_ids=[], status="completed")
+    detail.stats = {"domains_done": 3}
+    db.commit()
+    with session_factory() as session:
+        row = session.get(Job, job.id)
+        row.status = "running"
+        row.finished_at = None
+        session.commit()
+
+    report = reconcile_interrupted_jobs(session_factory)
+
+    assert report["jobs_mirrored"] == 1
+    assert report["crawl_jobs"] == 0
+    with session_factory() as check:
+        row = check.get(Job, job.id)
+        assert row.status == "completed"
+        assert row.result == {"domains_done": 3}
+        assert row.progress["phase"] == "done"
+        assert row.finished_at is not None
+        assert check.get(CrawlJob, detail.id).status == "completed"
+
+
+def test_interrupted_crawl_gets_progress_summary(session_factory, db):
+    seeds = make_seeds(db, 2, batch="summary")
+    seeds[0].status = "done"
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[seeds[0].id, seeds[1].id])
+    domains = make_harvest_domains(db, seeds[0], 2, job_id=job.id)
+    domains[0].status = "done"
+    db.commit()
+
+    reconcile_interrupted_jobs(session_factory)
+
+    with session_factory() as check:
+        row = check.get(Job, job.id)
+        assert row.status == "interrupted"
+        assert row.progress["phase"] == "search"
+        assert row.progress["seeds_processed"] == 1
+        assert row.progress["total_seeds"] == 2
+        assert row.progress["fetched_domains"] == 1
+        assert row.progress["total_domains"] == 2
+        assert row.progress["interrupted"] is True
+        assert check.get(CrawlJob, detail.id).status == "interrupted"
 
 
 def test_create_app_runs_reconcile(engine, session_factory, data_dir):

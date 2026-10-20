@@ -14,36 +14,91 @@ from datetime import UTC, datetime
 from loguru import logger
 from sqlalchemy.orm import Session, sessionmaker
 
-from saler.db.models import CrawlJob, Job
+from saler.core.leads.crawl_checkpoint import CrawlCheckpointStore
+from saler.db.models import CrawlJob, Job, Seed
 from saler.jobs.engine import JOB_STATUSES, TERMINAL_STATUSES
 
 #: 非终态集合由 engine 的单一事实源派生（新增状态时不必改这里）
 NON_TERMINAL_STATUSES = tuple(status for status in JOB_STATUSES if status not in TERMINAL_STATUSES)
+#: 明细已到达这些终态时，把台账镜像为同一状态（修复"完成瞬间退出"竞态）
+MIRRORABLE_DETAIL_STATUSES = ("completed", "failed", "cancelled")
 
 
 def reconcile_interrupted_jobs(session_factory: sessionmaker[Session]) -> dict:
-    """把进程退出遗留的非终态任务与对应挖掘明细收口为 `interrupted`（幂等）。
+    """把进程退出遗留的非终态任务/明细/种子收口，并补齐断点摘要（幂等）。
 
-    返回 `{"jobs": 收口任务数, "crawl_jobs": 联动明细数}`；应用启动时调用一次（create_app）。
+    008 扩展（FR-010/014）：
+    - 所有 `seed.status='running'` → `pending`（启动后不存在真实执行者）；
+    - 非终态 Job 若关联明细已终态，则镜像为同一状态（不误标 interrupted）；
+    - 中断的挖掘任务从范围/状态重算 `progress` 的阶段与完成/剩余摘要。
+
+    返回 `{"jobs": 收口任务数, "crawl_jobs": 联动明细数, "seeds_reset": 复位种子数,
+    "jobs_mirrored": 镜像任务数}`；应用启动时调用一次（create_app）。
     """
     now = datetime.now(UTC)
+    interrupted_crawl_ids: list[tuple[int, int]] = []
     with session_factory() as db:
+        seeds_reset = (
+            db.query(Seed)
+            .filter(Seed.status == "running")
+            .update({"status": "pending"}, synchronize_session=False)
+        )
         rows = db.query(Job).filter(Job.status.in_(NON_TERMINAL_STATUSES)).all()
-        crawl_job_ids: list[int] = []
+        interrupted = 0
+        crawl_jobs = 0
+        mirrored = 0
         for job in rows:
+            detail = (
+                db.get(CrawlJob, job.ref_id)
+                if job.ref_type == "crawl_job" and job.ref_id is not None
+                else None
+            )
+            if detail is not None and detail.status in MIRRORABLE_DETAIL_STATUSES:
+                # 明细已终态：台账镜像，不误标中断（也不提供无意义续跑）
+                job.status = detail.status
+                job.finished_at = detail.finished_at or now
+                job.result = detail.stats or {}
+                job.progress = {**(job.progress or {}), "phase": "done"}
+                mirrored += 1
+                continue
             job.status = "interrupted"
             job.finished_at = now
-            if job.ref_type == "crawl_job" and job.ref_id is not None:
-                crawl_job_ids.append(job.ref_id)
-        crawl_jobs = 0
-        if crawl_job_ids:  # 只收口仍未终态的明细；终态明细（如用户已取消）不动
-            crawl_jobs = (
-                db.query(CrawlJob)
-                .filter(CrawlJob.id.in_(crawl_job_ids), CrawlJob.status.in_(NON_TERMINAL_STATUSES))
-                .update({"status": "interrupted", "finished_at": now}, synchronize_session=False)
-            )
+            interrupted += 1
+            if detail is not None:
+                if detail.status not in TERMINAL_STATUSES:
+                    detail.status = "interrupted"
+                    detail.finished_at = now
+                    crawl_jobs += 1
+                if detail.status == "interrupted":
+                    interrupted_crawl_ids.append((job.id, detail.id))
         db.commit()
-    report = {"jobs": len(rows), "crawl_jobs": crawl_jobs}
-    if report["jobs"] or report["crawl_jobs"]:
-        logger.info(f"启动对账：收口 {report['jobs']} 个中断任务、{report['crawl_jobs']} 条挖掘明细")
+
+    # 第二遍：状态已提交，为中断的挖掘任务重算阶段/完成/剩余摘要
+    if interrupted_crawl_ids:
+        with session_factory() as db:
+            for job_id, crawl_job_id in interrupted_crawl_ids:
+                job = db.get(Job, job_id)
+                if job is None or job.status != "interrupted":
+                    continue
+                summary = CrawlCheckpointStore(
+                    session_factory, crawl_job_id=crawl_job_id, job_id=job_id
+                ).summary()
+                job.progress = {
+                    **(job.progress or {}),
+                    **summary,
+                    "interrupted": True,
+                }
+            db.commit()
+
+    report = {
+        "jobs": interrupted,
+        "crawl_jobs": crawl_jobs,
+        "seeds_reset": int(seeds_reset or 0),
+        "jobs_mirrored": mirrored,
+    }
+    if any(report.values()):
+        logger.info(
+            "启动对账：收口 {jobs} 个中断任务、{crawl_jobs} 条挖掘明细、"
+            "复位 {seeds_reset} 条种子、镜像 {jobs_mirrored} 个终态任务".format(**report)
+        )
     return report
