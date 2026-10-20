@@ -115,7 +115,8 @@ description: "Task list for 新增 DeepSeek 搜索检索渠道"
 
 - [X] T318 [P] 基础契约同步（宪法"契约变更必须同步"；contract §9）：`specs/001-sales-tool/contracts/provider-adapters.md`——通用错误表增 `invalid_request`；§2 检索类型清单 9→10，补 `deepseek`（端点/鉴权/错误映射/空结果纪律）；`specs/001-sales-tool/contracts/local-api.md`——检索渠道节注明类型集合由 registry 派生（含 007 的 `deepseek`），无新增端点；`specs/001-sales-tool/quickstart.md`——检索前置说明补 DeepSeek 搜索（官方 API，按成功请求计费）→ **完成；三处与 007 契约一致**
 - [X] T319 [P] 用户手册更新：`docs/user-guide.md` §5.2.2 官方 API 行补"DeepSeek 搜索（新）"与计费要点（5 元/1,000 次成功请求；失败/无结果不收费；当前免费以官方公告为准）；补充"测试会消耗一次请求"提示；核对指引与当前 10 类型集合一致（FR-018/FR-019）→ **完成；官方 API 行、健康/用量分类与 DeepSeek 计费要点已同步**
-- [ ] T320 回归与一致性：全量测试绿（`cd backend && uv run pytest -q && uv run ruff check src tests`；`cd frontend && pnpm test && pnpm lint && pnpm build`）；运行 `/speckit-analyze` 核对 FR/SC 覆盖；quickstart V1~V6 结论齐全；`checklists/requirements.md` 无未决项；确认零新增依赖、无迁移、密钥未入库
+- [X] T320 默认结果数调整为 50（红→绿，用户追加需求）：`backend/src/saler/core/leads/crawl_engine.py` `CrawlConfig.results_per_query` 默认 20 → **50**；`backend/tests/unit/test_crawl_engine.py` 增 `test_default_results_per_query_is_50`；各渠道适配器按自身上限截断（DeepSeek/Wikipedia/Baidu/Bing 50、Brave/Tavily 20、Serper 100），不改变计费口径（按请求次数）→ **1 项红→绿（5 passed）**
+- [ ] T321 回归与一致性：全量测试绿（`cd backend && uv run pytest -q && uv run ruff check src tests`；`cd frontend && pnpm test && pnpm lint && pnpm build`）；运行 `/speckit-analyze` 核对 FR/SC 覆盖；quickstart V1~V6 结论齐全；`checklists/requirements.md` 无未决项；确认零新增依赖、无迁移、密钥未入库
 
 ---
 
@@ -181,7 +182,7 @@ Task: "预置计费/诊断契约测试 in backend/tests/contract/test_search_pre
 
 ### Parallel Team Strategy
 
-单人线性 T303→T320 即可；如需并行：A 线后端（T304→T305→T306→T307→T311→T316）、B 线前端（T313 可在 T307 后独立开工）、C 线文档（T318/T319 在 US2/US3 落地后）；T310/T314/T317 验收合流。
+单人线性 T303→T321 即可；如需并行：A 线后端（T304→T305→T306→T307→T311→T316）、B 线前端（T313 可在 T307 后独立开工）、C 线文档（T318/T319 在 US2/US3 落地后）；T310/T314/T317 验收合流。
 
 ---
 

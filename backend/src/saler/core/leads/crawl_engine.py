@@ -26,7 +26,7 @@ from saler.services.operation_log import log_op
 
 @dataclass
 class CrawlConfig:
-    results_per_query: int = 20
+    results_per_query: int = 50
     concurrency: int = 5
     per_host_delay_s: float = 1.0
     max_pages_per_site: int = 6

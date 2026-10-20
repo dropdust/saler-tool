@@ -38,7 +38,7 @@ cd frontend && pnpm test && pnpm lint
 
 预期：全部通过；无真实网络请求。
 
-**验收结论（T317，2026-10-20）**：✅ 通过。`test_search_deepseek.py` **21 passed**：请求形状/鉴权头、query 语法原样、count=20、need_content=false、结果映射、无 url 丢弃、顺序保持、空结果 `[]`、连通测试样例/空结果/失败前缀均符合契约。
+**验收结论（T317，2026-10-20）**：✅ 通过。`test_search_deepseek.py` **21 passed**：请求形状/鉴权头、query 语法原样、请求体字段（query/count/need_content）、结果映射、无 url 丢弃、顺序保持、空结果 `[]`、连通测试样例/空结果/失败前缀均符合契约。
 
 ---
 

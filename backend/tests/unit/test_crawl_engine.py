@@ -53,6 +53,11 @@ def _search() -> FakeSearchProvider:
     )
 
 
+def test_default_results_per_query_is_50():
+    """T320：默认每条查询取 50 条，最大限度利用检索接口（服务商上限由适配器截断）。"""
+    assert CrawlConfig().results_per_query == 50
+
+
 def _pages() -> dict[str, str]:
     return {
         "https://acme.co.ke/": ACME_HOME,

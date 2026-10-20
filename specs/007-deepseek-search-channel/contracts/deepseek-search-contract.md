@@ -34,7 +34,7 @@ Content-Type: application/json
 ```jsonc
 {
   "query": "<原始查询词；原样发送，不改写>",
-  "count": 20,            // max(1, min(count, 50))
+  "count": 50,            // 任务默认 50；max(1, min(count, 50))
   "need_content": false   // 固定 false；不请求网页正文
 }
 ```

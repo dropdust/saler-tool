@@ -8,7 +8,7 @@
 
 在既有可插拔检索渠道框架（001 FR-019；004 扩展至 9 类型）上新增第 10 个类型 **`deepseek`（DeepSeek 搜索，官方 API）**：
 
-1. **适配器**：调用 DeepSeek 官方搜索接口 `POST https://api.deepseek.com/v1/tools/search`（Bearer 鉴权），把返回的 `results[]` 映射为既有 `SearchItem{title, url, snippet}`；短摘要缺失时以长摘要兜底；无链接条目丢弃；单次条数限制 1–50；默认不请求网页正文。
+1. **适配器**：调用 DeepSeek 官方搜索接口 `POST https://api.deepseek.com/v1/tools/search`（Bearer 鉴权），把返回的 `results[]` 映射为既有 `SearchItem{title, url, snippet}`；短摘要缺失时以长摘要兜底；无链接条目丢弃；单次条数限制 1–50（任务默认请求 50 条）；默认不请求网页正文。
 2. **错误分类**：新增 `ErrorKind.INVALID_REQUEST`（请求不合法），并为该渠道精确映射 400/404/413→`invalid_request`、408/504→`timeout`、401/403→`auth`、402→`quota`、429→`rate_limit`、5xx→`server`；既有渠道的映射行为保持不变。
 3. **预置与呈现**：随 manifest 注册预置元数据（官方申请地址、计费口径、市场定位、风险提示）；前端检索渠道页无需新增表单逻辑（由注册表动态渲染），仅补充失败原因标签与指引文案；用户手册与契约同步。
 
