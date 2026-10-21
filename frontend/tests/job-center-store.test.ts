@@ -849,6 +849,21 @@ describe('jobCenter store · resumableJobs（008 可继续列表）', () => {
     expect(store.resumableJobs.map((job) => job.id)).toEqual([23, 21])
   })
 
+  it('超过 50 条时保留全部可继续任务（不因客户端截断丢失入口）', async () => {
+    const rows = Array.from({ length: 60 }, (_, index) =>
+      jobRow({ id: index + 1, status: 'interrupted', checkpoint_resumable: true }),
+    )
+    stubLists([], [], rows)
+    const store = await freshStore()
+
+    await store.init()
+
+    expect(store.resumableJobs).toHaveLength(60)
+    expect(store.resumableJobs.map((job) => job.id)).toEqual(
+      Array.from({ length: 60 }, (_, index) => 60 - index),
+    )
+  })
+
   it('活任务失败且可继续 → 进入可继续列表；完成后移除', async () => {
     stubLists([jobRow({ id: 5 })])
     const store = await freshStore()

@@ -200,10 +200,11 @@ export const useJobCenterStore = defineStore('jobCenter', {
           return finished === null || finished >= cutoff
         })
         .slice(0, RECENT_LIMIT)
+      // 与拉取页大小一致（100）：不要用更小的客户端上限隐藏可继续任务入口（T355/SC-008）
       this.resumableJobs = resumable.items
         .filter((job) => job.checkpoint_resumable)
         .sort((a, b) => b.id - a.id)
-        .slice(0, 50)
+        .slice(0, 100)
     },
 
     /** 为任务建立 SSE 订阅（已订阅则幂等跳过）；EventSource 原生断线自动重连。 */
@@ -298,7 +299,7 @@ export const useJobCenterStore = defineStore('jobCenter', {
       const otherResumable = this.resumableJobs.filter((row) => row.id !== final.id)
       this.resumableJobs = (
         final.checkpoint_resumable ? [final, ...otherResumable] : otherResumable
-      ).slice(0, 50)
+      ).slice(0, 100)
       if (shouldNotify) this._onTerminal(final)
       waiters.get(final.id)?.(final)
       waiters.delete(final.id)
