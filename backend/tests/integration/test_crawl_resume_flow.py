@@ -285,3 +285,35 @@ async def test_all_search_failures_keep_task_resumable(session_factory, db, monk
         assert final_detail is not None and final_detail.status == "completed"
         assert final_detail.stats["search_failures"] == 1
         assert final_detail.stats["seeds_processed"] == 1
+
+
+async def test_continue_while_active_returns_already_running(session_factory, db):
+    """T351：已有活跃执行者时重复继续返回 409 already_running，不产生第二个执行者。"""
+    job, _detail = make_crawl_job(db, seed_ids=[], status="interrupted")
+    manager = JobManager(session_factory)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold(_ctx):
+        started.set()
+        await release.wait()
+        return {}
+
+    manager.start(job.id, hold)
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        db.expire_all()
+        fresh = db.get(Job, job.id)
+        assert fresh is not None
+
+        with pytest.raises(ApiError) as excinfo:
+            _continue_crawl(_request(manager, session_factory), db, fresh)
+
+        assert excinfo.value.status == 409
+        assert excinfo.value.code == "already_running"
+        with session_factory() as check:
+            assert check.query(Job).count() == 1
+            assert check.query(CrawlJob).count() == 1
+    finally:
+        release.set()
+        await _wait_inactive(manager, job.id)
