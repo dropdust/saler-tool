@@ -71,7 +71,7 @@ cd backend && uv run python -m saler.services.purge_crawl_results --job-id <id> 
 ## 测试与静态检查
 
 ```bash
-cd backend  && uv run pytest -q && uv run ruff check src tests   # 当前基线：569 passed
+cd backend  && uv run pytest -q && uv run ruff check src tests   # 当前基线：570 passed
 cd frontend && pnpm test && pnpm lint                            # 当前基线：301 passed
 ```
 

@@ -247,7 +247,7 @@ async def test_all_search_failures_raise_and_keep_seed_pending(session_factory, 
         config=CrawlConfig(concurrency=2, per_host_delay_s=0),
     )
 
-    with pytest.raises(RuntimeError, match="检索渠道全部失败"):
+    with pytest.raises(RuntimeError, match="检索渠道失败"):
         await engine.run(
             _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
         )
@@ -256,6 +256,35 @@ async def test_all_search_failures_raise_and_keep_seed_pending(session_factory, 
         row = check.get(Seed, seed.id)
         assert row.status == "pending" and "检索失败" in (row.note or "")
         assert check.get(CrawlJob, detail.id).stats["search_failures"] == 1
+
+
+async def test_any_search_failure_keeps_checkpoint_instead_of_completing(
+    session_factory, db
+):
+    """T350 补强：部分种子成功、部分失败时也不能收口为完成（仍留下 pending 种子）。"""
+    seeds = make_seeds(db, 2, batch="search-partial")
+    job, detail = make_crawl_job(db, seed_ids=[seed.id for seed in seeds])
+    search = FakeSearchProvider({})
+    search.fail_next = ProviderError("timeout", "one query down")
+    engine = CrawlEngine(
+        session_factory,
+        search,
+        FakeFetcher({}),
+        config=CrawlConfig(concurrency=1, per_host_delay_s=0),
+    )
+
+    with pytest.raises(RuntimeError, match="检索渠道失败"):
+        await engine.run(
+            _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+        )
+
+    with session_factory() as check:
+        failed, succeeded = seeds
+        assert check.get(Seed, failed.id).status == "pending"
+        assert check.get(Seed, succeeded.id).status == "done"
+        stats = check.get(CrawlJob, detail.id).stats
+        assert stats["search_failures"] == 1
+        assert stats["seeds_processed"] == 1
 
 
 async def test_explicit_seed_ids_skip_done_seed(session_factory, db):

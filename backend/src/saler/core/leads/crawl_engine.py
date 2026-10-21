@@ -283,13 +283,15 @@ class CrawlEngine:
             report.bump("seeds_processed")
             self._progress_search(ctx, report, checkpoint_store, total_seeds)
 
-        if search_attempts and not search_successes:
-            # T350 / spec Edge「检索渠道限额或故障」：全部检索调用失败时不得把任务
-            # 收口为 completed——否则种子仍是 pending，任务却因终态而无法继续。
+        failed_searches = search_attempts - search_successes
+        if failed_searches:
+            # T350 / spec Edge「检索渠道限额或故障」：ProviderError 表示该次已尝试
+            # 全部渠道仍失败；只要留下 pending 种子，就不得把任务收口为 completed
+            # ——否则终态任务无法继续，未完成种子只能靠新建任务重来。
             # 抛错让 runner/JobManager 收口为 failed，断点与累计统计保留，可再次继续。
             raise RuntimeError(
-                f"检索渠道全部失败：{search_attempts} 条种子未完成检索；"
-                "断点已保留，请检查「设置 → 检索渠道」后继续"
+                f"检索渠道失败：{failed_searches} 条种子未完成检索（已尝试全部渠道）；"
+                "断点已保留，请检查「设置 → 检索渠道」或跳过失败种子后继续"
             )
         return [seed_id for seed_id, _ in seed_pairs]
 
