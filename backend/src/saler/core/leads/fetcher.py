@@ -10,12 +10,31 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
+from http.cookiejar import Cookie, CookieJar
 from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
 
 import httpx
+from loguru import logger
 
 DEFAULT_UA = "SalerTool/0.1 (local desktop lead discovery; contact pages only)"
+
+
+class _AsciiCookieJar(CookieJar):
+    """只收 ASCII Cookie：个别站点的 Set-Cookie 带原始非 ASCII 文本
+    （如阿拉伯文公司名）。httpx 会原样回填到同域请求头，而请求头按
+    ascii 编码，随后抛 UnicodeEncodeError——它不属于 HTTPError，会
+    击穿整个挖掘任务（任务 #15 即为此失败）。此类 Cookie 直接丢弃。
+    """
+
+    def set_cookie(self, cookie: Cookie) -> None:
+        try:
+            (cookie.name or "").encode("ascii")
+            (cookie.value or "").encode("ascii")
+        except UnicodeEncodeError:
+            logger.debug("丢弃非 ASCII Cookie：{} @ {}", cookie.name, cookie.domain)
+            return
+        super().set_cookie(cookie)
 
 
 @dataclass
@@ -47,6 +66,8 @@ class Fetcher:
             follow_redirects=True,
             headers={"User-Agent": user_agent},
         )
+        # 共享客户端会缓存各站 Cookie；拒收非 ASCII 值，避免请求头编码失败。
+        self._client.cookies.jar = _AsciiCookieJar()
         self._delay = max(0.0, per_host_delay_s)
         self._respect_robots = respect_robots
         self._max_bytes = max_bytes
@@ -76,7 +97,8 @@ class Fetcher:
             try:
                 resp = await self._client.get(f"{origin}/robots.txt", timeout=5)
                 parser.parse(resp.text.splitlines() if resp.status_code == 200 else [])
-            except httpx.HTTPError:
+            except Exception as exc:  # noqa: BLE001 — 单站 robots 异常不得中断整站抓取
+                logger.debug("robots.txt 不可用，视为允许 {}：{}", origin, exc)
                 parser.parse([])  # robots 不可得 → 视为允许（与浏览器行为一致）
             self._robots[origin] = parser
         return parser.can_fetch(self._user_agent, url)
@@ -95,6 +117,10 @@ class Fetcher:
                 if attempt == 0:
                     await asyncio.sleep(0.5)
                 continue
+            except Exception as exc:  # noqa: BLE001 — 单页异常记录后跳过，不得击穿任务
+                last_error = f"{type(exc).__name__}: {exc}"
+                logger.warning("抓取异常，已跳过 {}：{}", url, last_error)
+                return FetchResult(url=url, status=0, text="", error=last_error)
             content_type = resp.headers.get("content-type", "")
             if resp.status_code >= 400:
                 return FetchResult(

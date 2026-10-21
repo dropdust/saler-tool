@@ -514,3 +514,56 @@ async def test_resume_publishes_current_scope_summary_without_search_loop(
     assert summaries[0]["total_seeds"] == 1
     assert summaries[0]["seeds_processed"] == 1
     assert all(event.get("total_seeds", 1) == 1 for event in ctx.progress_events)
+
+
+# ---------- T357：单页解析异常只跳过该页，不中断任务 ----------
+
+
+async def test_contact_extract_failure_skips_page_and_keeps_domain(
+    session_factory, db, monkeypatch
+):
+    _seed(db, "q1")
+    ctx = _Ctx()
+    from saler.core.leads import crawl_engine as engine_module
+
+    real_extract = engine_module.extract_contacts
+
+    def flaky_extract(html, *, page_url):
+        if page_url.endswith("/contact"):
+            raise ValueError("bad contact page")
+        return real_extract(html, page_url=page_url)
+
+    monkeypatch.setattr(engine_module, "extract_contacts", flaky_extract)
+
+    report = await _make_engine(session_factory, FakeFetcher(_pages())).run(ctx)
+
+    assert report["domains_done"] == 2
+    assert any("页面解析失败" in msg and "/contact" in msg for msg in ctx.logs)
+    with session_factory() as check:
+        acme = check.query(Domain).filter_by(domain="acme.co.ke").one()
+        assert acme.status == "done"
+        types = {c.type for c in check.query(Contact).filter_by(domain_id=acme.id)}
+        assert "email" in types        # 首页仍被抽取
+        assert "phone" not in types    # 联系页被跳过
+
+
+async def test_link_discovery_failure_keeps_homepage_extraction(
+    session_factory, db, monkeypatch
+):
+    _seed(db, "q1")
+    ctx = _Ctx()
+    from saler.core.leads import crawl_engine as engine_module
+
+    def boom(*_args, **_kwargs):
+        raise ValueError("link parse boom")
+
+    monkeypatch.setattr(engine_module, "contact_page_links", boom)
+
+    fetcher = FakeFetcher(_pages())
+    report = await _make_engine(session_factory, fetcher).run(ctx)
+
+    assert report["domains_done"] == 2
+    assert any("页面解析失败" in msg and "acme.co.ke" in msg for msg in ctx.logs)
+    assert "https://acme.co.ke/contact" not in fetcher.calls
+
+

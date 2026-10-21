@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from loguru import logger
 from sqlalchemy.orm import Session, sessionmaker
 
 from saler.core.leads import domain_service
@@ -75,6 +76,13 @@ async def _maybe_lock(lock: asyncio.Lock | None):
     else:
         async with lock:
             yield
+
+
+def _log_parse_failure(ctx: JobContext, url: str, exc: Exception) -> None:
+    """单页解析异常：记入任务日志与进程日志后跳过该页，不中断挖掘。"""
+    message = f"页面解析失败，已跳过：{url} — {type(exc).__name__}: {exc}"
+    ctx.log(message, level="warning")
+    logger.opt(exception=exc).warning(message)
 
 
 class CrawlEngine:
@@ -402,13 +410,19 @@ class CrawlEngine:
         first = await self._fetcher.fetch(homepage)
         if first.error is None and first.status == 200:
             pages.append((homepage, first.text))
-            links = contact_page_links(
-                first.text, base_url=homepage, limit=max(0, cfg.max_pages_per_site - 1)
-            )
+            try:
+                links = contact_page_links(
+                    first.text, base_url=homepage, limit=max(0, cfg.max_pages_per_site - 1)
+                )
+            except Exception as exc:  # noqa: BLE001 — 首页链接解析失败仍可用首页正文
+                _log_parse_failure(ctx, homepage, exc)
+                links = []
             for link in links:
                 sub = await self._fetcher.fetch(link)
                 if sub.error is None and sub.status == 200:
                     pages.append((link, sub.text))
+                elif sub.error is not None:
+                    logger.debug("联系页抓取失败，已跳过 {}：{}", link, sub.error)
 
         if not pages:
             async with _maybe_lock(stats_lock):
@@ -421,7 +435,12 @@ class CrawlEngine:
         seen: set[tuple[str, str]] = set()
         contacts = []
         for page_url, html_text in pages:
-            for contact in extract_contacts(html_text, page_url=page_url):
+            try:
+                page_contacts = extract_contacts(html_text, page_url=page_url)
+            except Exception as exc:  # noqa: BLE001 — 单页抽取失败只跳过该页
+                _log_parse_failure(ctx, page_url, exc)
+                continue
+            for contact in page_contacts:
                 key = (contact.type, contact.value_normalized)
                 if key not in seen:
                     seen.add(key)
@@ -478,10 +497,18 @@ class CrawlEngine:
             row.status = "done" if contacts else "no_contact"
             row.last_crawled_at = datetime.now(UTC)
             row.last_error = None
-            title = page_title(pages[0][1])
+            first_url, first_html = pages[0]
+            try:
+                title = page_title(first_html)
+            except Exception as exc:  # noqa: BLE001 — 标题解析失败不影响入库
+                logger.opt(exception=exc).warning("页面标题解析失败，已忽略 {}：{}", first_url, exc)
+                title = None
             if title and not row.title:
                 row.title = title
-            enrich_domain(db, row, html=pages[0][1])
+            try:
+                enrich_domain(db, row, html=first_html)
+            except Exception as exc:  # noqa: BLE001 — 富化解析失败不影响入库
+                logger.opt(exception=exc).warning("域名富化解析失败，已忽略 {}：{}", row.domain, exc)
             company, created_company = get_or_create_company_for_domain(
                 db,
                 domain_row=row,
