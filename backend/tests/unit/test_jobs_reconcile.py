@@ -135,6 +135,40 @@ def test_terminal_crawl_detail_mirrors_job(session_factory, db):
         assert check.get(CrawlJob, detail.id).status == "completed"
 
 
+def test_failed_crawl_detail_mirrors_job_with_remaining_summary(session_factory, db):
+    """T354：明细已 failed、台账尚未收口时，镜像为 failed 并保留真实断点摘要。"""
+    seeds = make_seeds(db, 2, batch="mirror-failed")
+    seeds[0].status = "running"  # 崩溃遗留的处理中种子，对账应复位
+    seeds[1].status = "done"
+    db.commit()
+    job, detail = make_crawl_job(
+        db, seed_ids=[seeds[0].id, seeds[1].id], status="failed"
+    )
+    domains = make_harvest_domains(db, seeds[1], 2, job_id=job.id)
+    domains[0].status = "done"
+    db.commit()
+    with session_factory() as session:
+        row = session.get(Job, job.id)
+        row.status = "running"  # 明细已 failed、台账未收口的崩溃窗口
+        row.finished_at = None
+        session.commit()
+
+    report = reconcile_interrupted_jobs(session_factory)
+
+    assert report["jobs_mirrored"] == 1
+    with session_factory() as check:
+        row = check.get(Job, job.id)
+        assert row.status == "failed"
+        # 仍有 1 条待检索种子 + 1 个待抓域名：不能谎报 phase=done
+        assert row.progress["phase"] == "search"
+        assert row.progress["seeds_processed"] == 1
+        assert row.progress["total_seeds"] == 2
+        assert row.progress["fetched_domains"] == 1
+        assert row.progress["total_domains"] == 2
+        assert row.progress.get("interrupted") is not True
+        assert check.get(CrawlJob, detail.id).status == "failed"
+
+
 def test_interrupted_crawl_gets_progress_summary(session_factory, db):
     seeds = make_seeds(db, 2, batch="summary")
     seeds[0].status = "done"

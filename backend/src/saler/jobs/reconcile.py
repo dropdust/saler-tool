@@ -37,6 +37,7 @@ def reconcile_interrupted_jobs(session_factory: sessionmaker[Session]) -> dict:
     """
     now = datetime.now(UTC)
     interrupted_crawl_ids: list[tuple[int, int]] = []
+    mirrored_failed_crawl_ids: list[tuple[int, int]] = []
     with session_factory() as db:
         seeds_reset = (
             db.query(Seed)
@@ -58,7 +59,12 @@ def reconcile_interrupted_jobs(session_factory: sessionmaker[Session]) -> dict:
                 job.status = detail.status
                 job.finished_at = detail.finished_at or now
                 job.result = detail.stats or {}
-                job.progress = {**(job.progress or {}), "phase": "done"}
+                if detail.status == "failed":
+                    # T354：failed 明细可能仍有未完成单元（引擎报错后进程才退出）。
+                    # 不在这里写 phase=done；提交后按真实状态重算摘要。
+                    mirrored_failed_crawl_ids.append((job.id, detail.id))
+                else:
+                    job.progress = {**(job.progress or {}), "phase": "done"}
                 mirrored += 1
                 continue
             job.status = "interrupted"
@@ -73,12 +79,13 @@ def reconcile_interrupted_jobs(session_factory: sessionmaker[Session]) -> dict:
                     interrupted_crawl_ids.append((job.id, detail.id))
         db.commit()
 
-    # 第二遍：状态已提交，为中断的挖掘任务重算阶段/完成/剩余摘要
-    if interrupted_crawl_ids:
+    # 第二遍：状态已提交，为中断/镜像失败且仍有断点的挖掘任务重算阶段与完成/剩余摘要
+    summary_targets = interrupted_crawl_ids + mirrored_failed_crawl_ids
+    if summary_targets:
         with session_factory() as db:
-            for job_id, crawl_job_id in interrupted_crawl_ids:
+            for job_id, crawl_job_id in summary_targets:
                 job = db.get(Job, job_id)
-                if job is None or job.status != "interrupted":
+                if job is None or job.status not in ("interrupted", "failed"):
                     continue
                 summary = CrawlCheckpointStore(
                     session_factory, crawl_job_id=crawl_job_id, job_id=job_id
@@ -86,7 +93,8 @@ def reconcile_interrupted_jobs(session_factory: sessionmaker[Session]) -> dict:
                 job.progress = {
                     **(job.progress or {}),
                     **summary,
-                    "interrupted": True,
+                    # interrupted 仅用于中断态；failed 明确清掉可能残留的旧标记
+                    "interrupted": job.status == "interrupted",
                 }
             db.commit()
 
