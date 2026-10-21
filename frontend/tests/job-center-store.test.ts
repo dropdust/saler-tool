@@ -692,6 +692,66 @@ describe('jobCenter store · continue（008 断点续跑）', () => {
     expect(store.activeJobs[41]).toMatchObject({ status: 'running' })
   })
 
+  it('续跑瞬间完成：任务保留在最近组并通知一次（不被旧卡片清理误删）', async () => {
+    const store = await freshStore()
+    store.resumableJobs = [
+      jobRow({ id: 41, status: 'interrupted', checkpoint_resumable: true }) as never,
+    ]
+    store.recentJobs = [
+      jobRow({ id: 41, status: 'interrupted', checkpoint_resumable: true }) as never,
+    ]
+    mockedApi.post.mockResolvedValue({ job_id: 41, crawl_job_id: 1 })
+    mockedApi.get.mockResolvedValue(
+      jobRow({
+        id: 41,
+        name: '客户线索挖掘',
+        status: 'completed',
+        checkpoint_resumable: false,
+        result: { contacts_created: 2 },
+        finished_at: '2026-10-15T02:00:00',
+      }),
+    )
+
+    await store.continueJob(41)
+    await flushPromises()
+
+    expect(store.activeJobs[41]).toBeUndefined()
+    expect(store.resumableJobs).toEqual([])
+    expect(store.recentJobs.map((job) => job.id)).toEqual([41])
+    expect(store.recentJobs[0]).toMatchObject({ status: 'completed' })
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('续跑瞬间失败：任务保留在可继续组并通知一次', async () => {
+    // 通知去重是模块级集合；换独立 id，避免与上一个用例的 41 互相抑制
+    const store = await freshStore()
+    store.resumableJobs = [
+      jobRow({ id: 42, status: 'interrupted', checkpoint_resumable: true }) as never,
+    ]
+    store.recentJobs = [
+      jobRow({ id: 42, status: 'interrupted', checkpoint_resumable: true }) as never,
+    ]
+    mockedApi.post.mockResolvedValue({ job_id: 42, crawl_job_id: 1 })
+    mockedApi.get.mockResolvedValue(
+      jobRow({
+        id: 42,
+        name: '客户线索挖掘',
+        status: 'failed',
+        checkpoint_resumable: true,
+        error: 'boom',
+        finished_at: '2026-10-15T02:00:00',
+      }),
+    )
+
+    await store.continueJob(42)
+    await flushPromises()
+
+    expect(store.activeJobs[42]).toBeUndefined()
+    expect(store.resumableJobs.map((job) => job.id)).toEqual([42])
+    expect(store.recentJobs.map((job) => job.id)).toEqual([42])
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
   it('续跑完成：interrupted → 继续 → 完成，终态通知一次', async () => {
     const interrupted = jobRow({
       id: 41,

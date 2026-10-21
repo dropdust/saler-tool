@@ -374,11 +374,12 @@ export const useJobCenterStore = defineStore('jobCenter', {
         const resp = await api.post<
           { job_id: number; crawl_job_id?: number } & Record<string, unknown>
         >(`/jobs/${jobId}/continue`)
-        await this.register(resp.job_id)
-        // 同一任务回到活跃组后，从可继续/最近组移除，避免三处重复展示
+        // 先清理续跑前的旧卡片，再登记：register 可能因任务瞬间完成/失败而写入
+        // recentJobs/resumableJobs；若登记后再按 id 过滤，会把刚收口的终态记录误删（T352）。
         this.resumableJobs = this.resumableJobs.filter((row) => row.id !== jobId)
         this.recentJobs = this.recentJobs.filter((row) => row.id !== jobId)
         delete this.resumeFailures[jobId]
+        await this.register(resp.job_id)
         return resp
       } catch (error) {
         this.resumeFailures[jobId] = toResumeFailure(error)
