@@ -230,9 +230,10 @@ class CrawlCheckpointStore:
                     pending += 1
         return total, done, pending
 
-    def _work_domain_ids(
+    def _candidate_domain_ids(
         self, db: Session, scope: list[int] | None = None
     ) -> list[int]:
+        """工作集候选：范围内种子命中的域名 ∪ 本任务 `first_job_id` 兜底。"""
         scope = self._scope_seed_ids(db) if scope is None else scope
         candidates: set[int] = set()
         for chunk in iter_chunks(scope):
@@ -245,10 +246,16 @@ class CrawlCheckpointStore:
         if self._job_id is not None:
             rows = db.query(Domain.id).filter(Domain.first_job_id == self._job_id).all()
             candidates.update(row[0] for row in rows)
+        return sorted(candidates)
+
+    def _work_domain_ids(
+        self, db: Session, scope: list[int] | None = None
+    ) -> list[int]:
+        candidates = self._candidate_domain_ids(db, scope)
         if not candidates:
             return []
         eligible: set[int] = set()
-        for chunk in iter_chunks(sorted(candidates)):
+        for chunk in iter_chunks(candidates):
             rows = (
                 db.query(Domain.id)
                 .filter(Domain.id.in_(chunk), Domain.is_excluded.is_(False))
@@ -256,6 +263,19 @@ class CrawlCheckpointStore:
             )
             eligible.update(row[0] for row in rows)
         return sorted(eligible)
+
+    def excluded_domain_count(self) -> int:
+        """范围内被人工排除的域名数量（排除项不进工作集；续跑需向用户说明）。"""
+        with self._sf() as db:
+            candidates = self._candidate_domain_ids(db)
+            count = 0
+            for chunk in iter_chunks(candidates):
+                count += (
+                    db.query(Domain.id)
+                    .filter(Domain.id.in_(chunk), Domain.is_excluded.is_(True))
+                    .count()
+                )
+            return count
 
     def _ids_with_status(
         self, db: Session, ids: list[int], statuses: tuple[str, ...]

@@ -390,6 +390,43 @@ async def test_fetch_progress_continues_from_terminal_count(session_factory, db)
     assert fetch_events[-1]["fetched_domains"] == 3
 
 
+async def test_fetch_reports_excluded_domains_and_skips_them(session_factory, db):
+    """T353：范围内被人工排除的域名不抓取、不计入分母，并在任务日志中说明。"""
+    seed = make_seeds(db, 1, batch="fetch-excluded")[0]
+    seed.status = "done"
+    db.commit()
+    job, detail = make_crawl_job(db, seed_ids=[seed.id])
+    in_scope = make_harvest_domains(db, seed, 3, job_id=job.id)
+    in_scope[1].is_excluded = True
+    db.commit()
+    # 范围外任务的排除域名不应计入本任务的说明
+    other_seed = make_seeds(db, 1, batch="fetch-excluded-out")[0]
+    other = make_harvest_domains(db, other_seed, 1)[0]
+    other.is_excluded = True
+    db.commit()
+
+    pages = {row.homepage_url: BETA_HOME for row in in_scope if not row.is_excluded}
+    fetcher = FakeFetcher(pages)
+    engine = CrawlEngine(
+        session_factory,
+        FakeSearchProvider({}),
+        fetcher,
+        config=CrawlConfig(concurrency=1, per_host_delay_s=0, max_pages_per_site=1),
+    )
+    ctx = _Ctx()
+
+    await engine.run(
+        ctx, job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+    )
+
+    assert in_scope[1].homepage_url not in fetcher.calls
+    assert other.homepage_url not in fetcher.calls
+    assert any(
+        "1 个域名" in message and "已被排除" in message for message in ctx.logs
+    ), ctx.logs
+    assert _checkpoint(session_factory, job, detail).summary()["total_domains"] == 2
+
+
 async def test_search_scope_skips_invalid_and_deleted_seeds(session_factory, db):
     seeds = make_seeds(db, 3, batch="scope-invalid")
     active, invalid, deleted = seeds

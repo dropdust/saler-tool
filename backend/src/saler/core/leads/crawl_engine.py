@@ -322,6 +322,11 @@ class CrawlEngine:
         checkpoint_store: CrawlCheckpointStore | None = None,
     ) -> None:
         if checkpoint_store is not None:
+            # T353 / spec Edge「中断期间域名被排除」：排除项不进工作集，但跳过
+            # 不能是静默的——像种子跳过一样在任务日志里说明数量（含无待抓时）。
+            excluded = checkpoint_store.excluded_domain_count()
+            if excluded:
+                ctx.log(f"范围内有 {excluded} 个域名已被排除，已跳过")
             pending_ids = checkpoint_store.pending_domain_ids()
             summary = checkpoint_store.summary()
             total_domains = summary["total_domains"]
