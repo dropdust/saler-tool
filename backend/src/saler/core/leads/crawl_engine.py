@@ -192,6 +192,8 @@ class CrawlEngine:
         else:
             total_seeds = len(seed_pairs)
 
+        search_attempts = 0
+        search_successes = 0
         for seed_id, query_text in seed_pairs:
             await ctx.checkpoint()
             with self._sf() as db:
@@ -200,6 +202,7 @@ class CrawlEngine:
                     continue
                 seed.status = "running"
                 db.commit()
+            search_attempts += 1
             try:
                 items = self._search.search(query=query_text, count=self._cfg.results_per_query)
             except ProviderError as exc:
@@ -222,6 +225,7 @@ class CrawlEngine:
                 ctx.log(f"检索失败（保留待重试）：{query_text} — {exc}")
                 self._progress_search(ctx, report, checkpoint_store, total_seeds)
                 continue
+            search_successes += 1
 
             # 单元事务：域名/命中 + 种子状态 + 累计统计同事务提交（research R5）。
             delta = {"seeds_processed": 1, "domains_found": 0, "domains_duplicate": 0}
@@ -278,6 +282,15 @@ class CrawlEngine:
                 db.commit()
             report.bump("seeds_processed")
             self._progress_search(ctx, report, checkpoint_store, total_seeds)
+
+        if search_attempts and not search_successes:
+            # T350 / spec Edge「检索渠道限额或故障」：全部检索调用失败时不得把任务
+            # 收口为 completed——否则种子仍是 pending，任务却因终态而无法继续。
+            # 抛错让 runner/JobManager 收口为 failed，断点与累计统计保留，可再次继续。
+            raise RuntimeError(
+                f"检索渠道全部失败：{search_attempts} 条种子未完成检索；"
+                "断点已保留，请检查「设置 → 检索渠道」后继续"
+            )
         return [seed_id for seed_id, _ in seed_pairs]
 
     def _progress_search(

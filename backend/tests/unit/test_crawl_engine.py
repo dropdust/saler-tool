@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from saler.core.leads.crawl_checkpoint import CrawlCheckpointStore
 from saler.core.leads.crawl_engine import CrawlConfig, CrawlEngine
 from saler.core.seeds import service as seed_service
@@ -231,7 +233,8 @@ async def test_search_scope_excludes_out_of_scope_seed(session_factory, db):
     assert search.calls == [seeds[0].query]
 
 
-async def test_search_failure_keeps_seed_pending_and_counts_failure(session_factory, db):
+async def test_all_search_failures_raise_and_keep_seed_pending(session_factory, db):
+    """T350：全部检索调用失败时不得返回"完成"，必须抛错让任务进入可继续的失败态。"""
     seed = make_seeds(db, 1, batch="search-failure")[0]
     job, detail = make_crawl_job(db, seed_ids=[seed.id])
 
@@ -243,11 +246,12 @@ async def test_search_failure_keeps_seed_pending_and_counts_failure(session_fact
         FakeFetcher({}),
         config=CrawlConfig(concurrency=2, per_host_delay_s=0),
     )
-    report = await engine.run(
-        _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
-    )
 
-    assert report["search_failures"] == 1
+    with pytest.raises(RuntimeError, match="检索渠道全部失败"):
+        await engine.run(
+            _Ctx(), job_id=job.id, checkpoint_store=_checkpoint(session_factory, job, detail)
+        )
+
     with session_factory() as check:
         row = check.get(Seed, seed.id)
         assert row.status == "pending" and "检索失败" in (row.note or "")

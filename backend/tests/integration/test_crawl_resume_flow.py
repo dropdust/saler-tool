@@ -10,8 +10,10 @@ import pytest
 
 from saler.api.errors import ApiError
 from saler.api.routes.crawl import _continue_crawl
+from saler.api.serializers import job_to_dict
 from saler.db.models import Company, Contact, CrawlJob, Domain, Job, Seed
 from saler.jobs.engine import TERMINAL_STATUSES, JobManager
+from saler.providers.errors import ProviderError
 from tests.fixtures.crawl_resume import (
     interrupt_crawl,
     make_crawl_job,
@@ -235,3 +237,51 @@ async def test_multiple_interruptions_converge_without_duplicates(
         assert detail.stats["domains_done"] == 12
         assert detail.stats["pages_fetched"] == 12
         assert detail.stats["contacts_created"] == 12
+
+
+async def test_all_search_failures_keep_task_resumable(session_factory, db, monkeypatch):
+    """T350：续跑时全部检索调用失败 → failed 且保留断点；渠道恢复后可继续完成。"""
+    seed = make_seeds(db, 1, batch="search-outage")[0]
+    job, detail = make_crawl_job(
+        db,
+        seed_ids=[seed.id],
+        config={"concurrency": 1, "per_host_delay_s": 0, "max_pages_per_site": 1},
+    )
+    interrupt_crawl(session_factory, job.id, detail.id)
+    job_id, detail_id, query = job.id, detail.id, seed.query
+
+    failing = FakeSearchProvider({})
+    failing.fail_next = ProviderError("timeout", "all channels down")
+    _patch_pipeline(monkeypatch, failing, FakeFetcher({}))
+    manager = JobManager(session_factory)
+    db.expire_all()
+    job = db.get(Job, job_id)
+    assert job is not None
+    _continue_crawl(_request(manager, session_factory), db, job)
+    assert await _wait_terminal(session_factory, job_id) == "failed"
+    await _wait_inactive(manager, job_id)
+
+    with session_factory() as check:
+        failed_job = check.get(Job, job_id)
+        failed_detail = check.get(CrawlJob, detail_id)
+        assert failed_job is not None and failed_detail is not None
+        assert failed_detail.status == "failed"
+        assert failed_detail.stats["search_failures"] == 1
+        assert check.get(Seed, seed.id).status == "pending"
+        assert job_to_dict(failed_job)["checkpoint_resumable"] is True
+
+    working = FakeSearchProvider({query: []})
+    _patch_pipeline(monkeypatch, working, FakeFetcher({}))
+    db.expire_all()
+    job = db.get(Job, job_id)
+    assert job is not None
+    _continue_crawl(_request(manager, session_factory), db, job)
+    assert await _wait_terminal(session_factory, job_id) == "completed"
+    await _wait_inactive(manager, job_id)
+
+    assert working.calls == [query]
+    with session_factory() as check:
+        final_detail = check.get(CrawlJob, detail_id)
+        assert final_detail is not None and final_detail.status == "completed"
+        assert final_detail.stats["search_failures"] == 1
+        assert final_detail.stats["seeds_processed"] == 1
