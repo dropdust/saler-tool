@@ -16,7 +16,10 @@ from urllib.parse import unquote
 
 from selectolax.lexbor import LexborHTMLParser
 
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+# T360：后行边界保证同一 token 只尝试一次；域名逐标签匹配（标签不含点）避免歧义回溯。
+EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}"
+)
 MAILTO_RE = re.compile(r"mailto:([^?\"'<>\s]+)", re.IGNORECASE)
 TEL_RE = re.compile(r"tel:([+0-9()\-.\s]{7,20})", re.IGNORECASE)
 INTL_PHONE_RE = re.compile(r"\+\d[\d\s\-().]{8,17}\d")
@@ -40,8 +43,9 @@ IG_RE = re.compile(r"https?://(?:www\.)?instagram\.com/([A-Za-z0-9._]{2,30})", r
 WECHAT_RE = re.compile(r"(?:微信|wechat|weixin)[:：\s]*(?:id[:：\s]*)?([A-Za-z][A-Za-z0-9_\-]{4,20})", re.IGNORECASE)
 
 ZERO_WIDTH_TABLE = dict.fromkeys(map(ord, "​‌‍﻿"), None)
-OBS_AT = re.compile(r"\s*(?:\(at\)|\[at\]|\{at\})\s*", re.IGNORECASE)
-OBS_DOT = re.compile(r"\s*(?:\(dot\)|\[dot\]|\{dot\})\s*", re.IGNORECASE)
+# T361：后行边界 + 占有量词，避免长空白串上的二次方回溯。
+OBS_AT = re.compile(r"(?<!\s)\s*+(?:\(at\)|\[at\]|\{at\})\s*+", re.IGNORECASE)
+OBS_DOT = re.compile(r"(?<!\s)\s*+(?:\(dot\)|\[dot\]|\{dot\})\s*+", re.IGNORECASE)
 
 ASSET_TLDS = {"png", "jpg", "jpeg", "gif", "webp", "svg", "css", "js", "ico", "bmp", "avif"}
 DROP_LOCAL_PARTS = {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from saler.core.leads.extractor import ExtractedContact, extract_contacts
@@ -89,3 +90,54 @@ class TestDedupe:
         emails = [c for c in contacts if c.type == "email"]
         assert len(emails) == 1
         assert emails[0].value_normalized == "sales@acme.co.ke"
+
+
+class TestAdversarialPerformance:
+    """T358：邮箱/反混淆正则不得在长文本上灾难性回溯（1.5MB 上界）。"""
+
+    LARGE = 1_500_000
+
+    def _timed_extract(self, body_text: str):
+        html = f"<html><body><p>{body_text}</p></body></html>"
+        start = time.perf_counter()
+        contacts = extract_contacts(html, page_url="https://stress.example/")
+        return contacts, time.perf_counter() - start
+
+    def test_long_letter_run_is_bounded(self):
+        contacts, elapsed = self._timed_extract("a" * self.LARGE)
+        assert elapsed < 2.0
+        assert not [c for c in contacts if c.type == "email"]
+
+    def test_repeated_dot_labels_is_bounded(self):
+        contacts, elapsed = self._timed_extract("a." * (self.LARGE // 2))
+        assert elapsed < 2.0
+        assert not [c for c in contacts if c.type == "email"]
+
+    def test_long_local_part_then_at_is_bounded(self):
+        contacts, elapsed = self._timed_extract("a" * 700_000 + "@" + "a." * 300_000)
+        assert elapsed < 2.0
+        assert not [c for c in contacts if c.type == "email"]
+
+    def test_long_whitespace_obfuscation_is_bounded(self):
+        contacts, elapsed = self._timed_extract(" " * 300_000 + "a")
+        assert elapsed < 2.0
+
+
+class TestEmailRegexRegression:
+    """T359：修复后邮箱抽取行为保持兼容。"""
+
+    def _emails(self, html: str) -> set[str]:
+        contacts = extract_contacts(html, page_url="https://acme.test/")
+        return {c.value_normalized for c in contacts if c.type == "email"}
+
+    def test_trailing_sentence_period_is_trimmed(self):
+        assert "sales@example.com" in self._emails("<p>Contact us at sales@example.com.</p>")
+
+    def test_obfuscated_spacing_still_works(self):
+        assert "info@acme.de" in self._emails("<p>info (at) acme (dot) de</p>")
+
+    def test_invalid_domains_not_extracted(self):
+        assert not self._emails("<p>bad@domain x@y.12 user@domain..com</p>")
+
+    def test_uppercase_email_normalized(self):
+        assert "user@example.com" in self._emails("<p>USER@EXAMPLE.COM</p>")
