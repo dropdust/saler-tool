@@ -9,8 +9,8 @@ import aiosmtplib
 import pytest
 
 from saler.providers.errors import ErrorKind, ProviderError
-from saler.providers.mail.base import OutgoingMail
-from saler.providers.mail.smtp import SmtpMailSender
+from saler.providers.mail.base import Attachment, InlineImage, OutgoingMail
+from saler.providers.mail.smtp import SmtpMailSender, create_smtp_sender
 
 SECRET = "s3cret-app-password"
 
@@ -175,3 +175,145 @@ class TestLimits:
 
     def test_send_limit_hint_none_by_default(self):
         assert make_sender().send_limit_hint() is None
+
+
+# ---------- 正文内嵌图片与普通附件（010-email-inline-images） ----------
+
+KIND = b"\x89PNG\r\n\x1a\ninline-sample"
+CID = "asset-1@saler.local"
+
+
+def _parts_of_type(message, content_type: str):
+    return [part for part in message.walk() if part.get_content_type() == content_type]
+
+
+def _inline_mail(**overrides):
+    kwargs = {
+        "body_text": "Hello plain only",
+        "body_html": f'<p>Hello <img src="cid:{CID}" alt="Sample"></p>',
+        "inline_images": [
+            InlineImage(
+                cid=CID,
+                data=KIND,
+                content_type="image/png",
+                filename="sample.png",
+                alt="Sample",
+            )
+        ],
+    }
+    kwargs.update(overrides)
+    return out_mail(**kwargs)
+
+
+class TestMimeInlineImagesAndAttachments:
+    def test_inline_images_build_related_cid_and_attachment_copy(self):
+        message = make_sender()._build_message(
+            _inline_mail(
+                attachments=[
+                    Attachment(filename="doc.pdf", data=b"%PDF-1.4", content_type="application/pdf")
+                ]
+            )
+        )
+        assert message.get_content_type() == "multipart/mixed"
+        root_types = [part.get_content_type() for part in message.get_payload()]
+        assert "multipart/alternative" in root_types
+        assert "application/pdf" in root_types
+
+        plain = message.get_body(("plain",))
+        assert plain is not None
+        assert plain.get_content().strip() == "Hello plain only"
+        assert "Hello plain only" in plain.get_content()
+        assert "<p>" not in plain.get_content()
+        assert "inline-sample" not in plain.get_content()
+
+        html = message.get_body(("html",))
+        assert html is not None
+        assert f"cid:{CID}" in html.get_content()
+
+        related = _parts_of_type(message, "multipart/related")
+        assert len(related) == 1
+        related_parts = related[0].get_payload()
+        assert [part.get_content_type() for part in related_parts][0] == "text/html"
+
+        image_parts = _parts_of_type(message, "image/png")
+        inline_parts = [
+            part
+            for part in image_parts
+            if "inline" in (part.get("Content-Disposition") or "").lower()
+        ]
+        assert len(inline_parts) == 1
+        inline_part = inline_parts[0]
+        assert inline_part["Content-ID"] == f"<{CID}>"
+        assert "inline" in (inline_part.get("Content-Disposition") or "").lower()
+        assert inline_part.get_payload(decode=True) == KIND
+
+        attachment_parts = [
+            part
+            for part in image_parts
+            if "attachment" in (part.get("Content-Disposition") or "").lower()
+        ]
+        assert len(attachment_parts) == 1
+        assert attachment_parts[0].get_payload(decode=True) == KIND
+        assert attachment_parts[0].get_filename() == "sample.png"
+
+        pdf_parts = _parts_of_type(message, "application/pdf")
+        assert len(pdf_parts) == 1
+        assert "attachment" in (pdf_parts[0].get("Content-Disposition") or "").lower()
+        assert pdf_parts[0].get_payload(decode=True) == b"%PDF-1.4"
+
+    def test_attach_inline_images_can_be_disabled(self):
+        sender = make_sender(attach_inline_images=False)
+        assert sender.attach_inline_images is False
+        message = sender._build_message(_inline_mail())
+        assert message.get_content_type() == "multipart/alternative"
+        image_parts = _parts_of_type(message, "image/png")
+        assert len(image_parts) == 1
+        assert "inline" in (image_parts[0].get("Content-Disposition") or "").lower()
+        assert not any(
+            "attachment" in (part.get("Content-Disposition") or "").lower()
+            for part in image_parts
+        )
+
+    def test_factory_reads_attach_inline_images_config(self):
+        default_sender = create_smtp_sender(
+            config={"host": "smtp.example.com", "port": 465, "username": "u@example.com"},
+            secret="s",
+        )
+        assert default_sender.attach_inline_images is True
+
+        disabled = create_smtp_sender(
+            config={
+                "host": "smtp.example.com",
+                "port": 465,
+                "username": "u@example.com",
+                "attach_inline_images": False,
+            },
+            secret="s",
+        )
+        assert disabled.attach_inline_images is False
+
+    def test_without_images_structure_is_unchanged(self):
+        sender = make_sender()
+        message = sender._build_message(out_mail())
+        assert message.get_content_type() == "multipart/alternative"
+        assert [part.get_content_type() for part in message.get_payload()] == [
+            "text/plain",
+            "text/html",
+        ]
+
+        html_only = sender._build_message(out_mail(body_text=None))
+        assert html_only.get_content_type() == "text/html"
+        assert html_only.get_content().strip() == "<p>Hello Bob</p>"
+
+    def test_plain_attachments_without_images_build_mixed(self):
+        message = make_sender()._build_message(
+            out_mail(
+                attachments=[
+                    Attachment(filename="doc.pdf", data=b"%PDF-1.4", content_type="application/pdf")
+                ]
+            )
+        )
+        assert message.get_content_type() == "multipart/mixed"
+        root_types = [part.get_content_type() for part in message.get_payload()]
+        assert "multipart/alternative" in root_types
+        assert "application/pdf" in root_types

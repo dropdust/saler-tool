@@ -9,6 +9,30 @@ from saler.providers.llm.base import TestResult
 
 
 @dataclass
+class InlineImage:
+    """正文内嵌图片（HTML 通过 ``cid:`` 引用）。"""
+
+    cid: str
+    data: bytes
+    content_type: str
+    filename: str
+    alt: str = ""
+
+
+@dataclass
+class Attachment:
+    """普通邮件附件。"""
+
+    filename: str
+    data: bytes
+    content_type: str = "application/octet-stream"
+
+
+# 兼容别名（旧命名习惯）
+MailAttachment = Attachment
+
+
+@dataclass
 class OutgoingMail:
     from_name: str
     from_addr: str
@@ -18,6 +42,8 @@ class OutgoingMail:
     body_text: str | None = None
     body_html: str | None = None
     headers: dict[str, str] = field(default_factory=dict)
+    inline_images: list[InlineImage] = field(default_factory=list)
+    attachments: list[Attachment] = field(default_factory=list)
 
 
 @dataclass

@@ -19,8 +19,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from saler.core.campaigns import audience as audience_service
 from saler.core.campaigns import service as campaign_service
 from saler.core.content import service as content_service
+from saler.core.content.email_content import PreparedEmail, prepare_email_content
 from saler.core.content.match import choose_variant
-from saler.core.content.render import render
+from saler.core.content.render import render, render_email_body
 from saler.core.errors import ValidationFailed
 from saler.core.sending import channel_service
 from saler.db.models import Channel, Company, Contact, SendRecord
@@ -91,20 +92,33 @@ def _render_for_record(
     return subject, body, variant, version, lang, fallback
 
 
-def _build_send_call(channel: Channel, *, to: str, subject: str, body: str):
+def _build_send_call(
+    channel: Channel,
+    *,
+    to: str,
+    subject: str,
+    body: str,
+    email_content: PreparedEmail | None = None,
+):
     identity = channel.identity or {}
     if channel.channel_type == "sms":
         return lambda adapter: adapter.send(
             phone_e164=to, text=f"{subject}\n{body}".strip(), signature=identity.get("signature")
         )
+    prepared = email_content
+    if prepared is None:
+        parts = render_email_body(body or "", {})
+        prepared = PreparedEmail(body_text=parts.text, body_html=parts.html)
     message = OutgoingMail(
         from_name=str(identity.get("from_name") or ""),
         from_addr=str(identity.get("from_addr") or ""),
         reply_to=identity.get("reply_to"),
         to=to,
         subject=subject or "（无主题）",
-        body_text=body,
-        body_html=f"<p>{body.replace(chr(10), '<br/>')}</p>",
+        body_text=prepared.body_text,
+        body_html=prepared.body_html,
+        inline_images=prepared.inline_images,
+        attachments=prepared.attachments,
     )
     return lambda adapter: adapter.send(message=message)
 
@@ -117,6 +131,7 @@ async def _send_with_policy(
     subject: str,
     body: str,
     sleep,
+    email_content: PreparedEmail | None = None,
 ) -> tuple[Channel | None, object | None, ProviderError | None]:
     """主→备通道发送：瞬时错误有限重试；quota/auth 立即换通道；recipient_rejected 终态。"""
     last_error: ProviderError | None = None
@@ -126,7 +141,9 @@ async def _send_with_policy(
         except Exception as exc:  # noqa: BLE001
             last_error = ProviderError(ErrorKind.AUTH, f"通道不可用：{exc}")
             continue
-        call = _build_send_call(channel, to=to, subject=subject, body=body)
+        call = _build_send_call(
+            channel, to=to, subject=subject, body=body, email_content=email_content
+        )
         for attempt in range(MAX_ATTEMPTS_PER_CHANNEL):
             await ctx.checkpoint()
             try:
@@ -155,6 +172,7 @@ async def run_campaign_round(
     round_no: int = 1,
     *,
     sleep=None,
+    data_dir=None,
 ) -> dict:
     sleep = sleep or asyncio.sleep
     with session_factory() as db:
@@ -244,6 +262,40 @@ async def run_campaign_round(
                 continue
             subject, body, variant, version, lang, fallback = rendered
 
+            # email 通道：统一走渲染辅助与素材解析（缺失降级、超限失败）
+            email_content: PreparedEmail | None = None
+            if usable[0].channel_type == "email":
+                try:
+                    email_content = prepare_email_content(db, body, data_dir=data_dir)
+                except ValidationFailed as exc:
+                    record.status = "failed"
+                    record.error_code = "validation"
+                    record.error_message = str(exc)[:2000]
+                    db.commit()
+                    stats["failed"] += 1
+                    logger.info(
+                        "发送校验失败 campaign={} record={} detail={}",
+                        campaign_id,
+                        record.id,
+                        exc,
+                    )
+                    done = (
+                        stats["sent"]
+                        + stats["failed"]
+                        + stats["bounced"]
+                        + stats["skipped"]
+                        + stats["suppressed"]
+                    )
+                    ctx.progress(
+                        phase="sending", **stats, total=total, remaining=max(total - done, 0)
+                    )
+                    continue
+                for warning in email_content.warnings:
+                    logger.warning(
+                        "邮件内容告警 campaign={} record={}：{}", campaign_id, record.id, warning
+                    )
+                    ctx.log(f"图片素材告警：{warning}", level="warn")
+
             # 节奏节流（单通道间隔 ≥ 60/rate）
             primary = usable[0]
             interval = 60.0 / max(primary.rate_per_minute, 1)
@@ -252,7 +304,13 @@ async def run_campaign_round(
                 await sleep(interval - (time.monotonic() - last_ts))
 
             channel, result, error = await _send_with_policy(
-                ctx, chain=usable, to=record.contact_value, subject=subject, body=body, sleep=sleep
+                ctx,
+                chain=usable,
+                to=record.contact_value,
+                subject=subject,
+                body=body,
+                sleep=sleep,
+                email_content=email_content,
             )
 
             if channel is not None and result is not None:
@@ -334,7 +392,15 @@ async def run_campaign_round(
     return result
 
 
-def test_send(db: Session, campaign, *, n: int = 2, to: str | None = None, to_self: bool = False) -> dict:
+def test_send(
+    db: Session,
+    campaign,
+    *,
+    n: int = 2,
+    to: str | None = None,
+    to_self: bool = False,
+    data_dir=None,
+) -> dict:
     """试发（FR-053）：用前 n 个候选客户的真实内容渲染后发到指定地址；不写台账、不占日限额。"""
     chain = _channel_chain(db, campaign.id)
     if not chain:
@@ -364,7 +430,13 @@ def test_send(db: Session, campaign, *, n: int = 2, to: str | None = None, to_se
             raise ValidationFailed("没有可用的已发布内容版本")
         subject, body, _variant, _version, _lang, _fallback = rendered
         outcome = channel_service.send_content_test(
-            db, channel, to=target, subject=subject, body_text=body
+            db,
+            channel,
+            to=target,
+            subject=subject,
+            body_text=body,
+            body_md=body,
+            data_dir=data_dir,
         )
         if outcome.get("ok"):
             sent += 1

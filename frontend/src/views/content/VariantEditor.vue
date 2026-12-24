@@ -55,13 +55,64 @@
               </div>
             </el-form-item>
             <el-form-item label="正文">
-              <el-input
-                ref="bodyRef"
-                v-model="form.body"
-                type="textarea"
-                :rows="18"
-                placeholder="正文内容（Markdown，支持 {{company_name}} 等变量）"
-              />
+              <div class="body-editor">
+                <div class="body-tools">
+                  <el-button
+                    size="small"
+                    :loading="uploading"
+                    data-test="insert-image-trigger"
+                    @click="pickImage"
+                  >
+                    插入图片
+                  </el-button>
+                  <span class="hint">
+                    支持 PNG/JPEG/GIF/WebP，单张 ≤ 1 MB；插入语法
+                    <code>![文件名](asset:ID)</code>
+                  </span>
+                  <input
+                    ref="fileInputRef"
+                    data-test="image-file-input"
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
+                    class="file-input"
+                    @change="onImageSelected"
+                  >
+                </div>
+                <el-input
+                  ref="bodyRef"
+                  v-model="form.body"
+                  type="textarea"
+                  :rows="18"
+                  placeholder="正文内容（Markdown，支持 {{company_name}} 等变量；可插入图片）"
+                />
+                <div
+                  v-if="usedAssetItems.length"
+                  class="asset-strip"
+                  data-test="variant-assets"
+                >
+                  <div class="asset-strip-title">本版本引用的图片</div>
+                  <div
+                    v-for="item in usedAssetItems"
+                    :key="item.id"
+                    class="asset-card"
+                  >
+                    <template v-if="item.asset">
+                      <img
+                        :src="authedAssetUrl(item.asset.url)"
+                        :alt="item.asset.filename"
+                        class="asset-thumb"
+                      >
+                      <div class="asset-meta">
+                        <div class="asset-name">{{ item.asset.filename }}</div>
+                        <div class="hint">
+                          {{ formatSize(item.asset.size_bytes) }} · #{{ item.asset.id }}
+                        </div>
+                      </div>
+                    </template>
+                    <el-tag v-else type="danger" size="small">素材 #{{ item.id }} 缺失</el-tag>
+                  </div>
+                </div>
+              </div>
             </el-form-item>
             <el-form-item label="变更说明">
               <el-input v-model="form.change_note" placeholder="可留空（默认「内容修改」）" maxlength="200" />
@@ -82,7 +133,15 @@
             <div v-if="contentType === 'email'" class="preview-subject">
               <span class="label">主题行：</span>{{ preview.subject || '（空）' }}
             </div>
-            <pre class="preview-body">{{ preview.body || '（空）' }}</pre>
+            <!-- 仅渲染后端已转义/受控的 HTML；此处 v-html 为功能需求 -->
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <div
+              v-if="preview.html !== undefined"
+              class="preview-body preview-html"
+              data-test="preview-html"
+              v-html="previewHtml"
+            />
+            <pre v-else class="preview-body" data-test="preview-text">{{ preview.body || '（空）' }}</pre>
             <el-alert
               v-for="(warning, index) in preview.warnings"
               :key="index"
@@ -143,7 +202,13 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../../api/client'
-import type { CompanyRow, ContentThemeRow, ContentVariantRow, Paginated } from '../../api/types'
+import type {
+  CompanyRow,
+  ContentAssetRow,
+  ContentThemeRow,
+  ContentVariantRow,
+  Paginated,
+} from '../../api/types'
 import PageHeader from '../../components/common/PageHeader.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import { langLabel } from '../../constants'
@@ -182,13 +247,61 @@ const contentType = ref('email')
 const companies = ref<CompanyRow[]>([])
 const companyId = ref<number | null>(null)
 const sampleVars = ref<Record<string, string>>({})
-const preview = ref<{ subject: string; body: string; warnings: string[] } | null>(null)
+const preview = ref<{ subject: string; body: string; html?: string; warnings: string[] } | null>(null)
 const bodyRef = ref<{ textarea?: HTMLTextAreaElement } | null>(null)
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const assets = ref<ContentAssetRow[]>([])
+const uploading = ref(false)
 
 const form = ref({ subject: '', body: '', change_note: '' })
 let loadedSnapshot = ''
 
 const current = computed(() => variant.value?.current ?? null)
+const assetById = computed(() => new Map(assets.value.map((item) => [item.id, item])))
+const usedAssetIds = computed(() => {
+  const ids: number[] = []
+  for (const match of form.value.body.matchAll(/!\[[^\]]*\]\(asset:(\d+)\)/g)) {
+    const id = Number(match[1])
+    if (!ids.includes(id)) ids.push(id)
+  }
+  return ids
+})
+const usedAssetItems = computed(() =>
+  usedAssetIds.value.map((id) => ({ id, asset: assetById.value.get(id) ?? null })),
+)
+const previewHtml = computed(() => {
+  const html = preview.value?.html ?? ''
+  return html.replace(
+    /(<img\b[^>]*?\bsrc=")(\/api\/v1\/content\/assets\/[^"]+)(")/g,
+    (_match, prefix: string, src: string, suffix: string) =>
+      `${prefix}${authedAssetUrl(src)}${suffix}`,
+  )
+})
+
+function authToken(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    const stored = sessionStorage.getItem('saler_token')
+    if (stored) return stored
+    return new URL(window.location.href).searchParams.get('token') ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** 浏览器 <img> 无法携带 X-App-Token：预览/缩略图 URL 追加查询参数令牌。 */
+function authedAssetUrl(url: string): string {
+  const token = authToken()
+  if (!token || !url.startsWith('/api/')) return url
+  if (/[?&]token=/.test(url)) return url
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+}
+
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
 const usedVariables = computed(() => {
   const names = [...(current.value?.variables ?? [])]
   for (const match of form.value.body.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g)) {
@@ -226,10 +339,9 @@ async function load() {
   }
 }
 
-/** 从光标处插入变量；textarea 场景按选区追加。 */
-function insertVariable(name: string) {
+/** 在正文光标/选区处插入文本；textarea 未就绪时追加到末尾。 */
+function insertAtCursor(token: string) {
   const textarea = bodyRef.value?.textarea
-  const token = `{{${name}}}`
   if (textarea) {
     const start = textarea.selectionStart ?? form.value.body.length
     const end = textarea.selectionEnd ?? start
@@ -240,6 +352,50 @@ function insertVariable(name: string) {
     })
   } else {
     form.value.body += token
+  }
+}
+
+/** 从光标处插入变量。 */
+function insertVariable(name: string) {
+  insertAtCursor(`{{${name}}}`)
+}
+
+function upsertAsset(asset: ContentAssetRow) {
+  const index = assets.value.findIndex((item) => item.id === asset.id)
+  if (index >= 0) assets.value.splice(index, 1, asset)
+  else assets.value.push(asset)
+}
+
+function pickImage() {
+  fileInputRef.value?.click()
+}
+
+async function onImageSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  uploading.value = true
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    const asset = await api.upload<ContentAssetRow>('/content/assets', formData)
+    upsertAsset(asset)
+    insertAtCursor(asset.markdown || `![${asset.filename}](asset:${asset.id})`)
+    ElMessage.success('图片已上传并插入正文')
+    await refreshPreview()
+  } catch {
+    // 失败提示由 api client 统一弹出
+  } finally {
+    uploading.value = false
+    input.value = ''
+  }
+}
+
+async function loadAssets() {
+  try {
+    assets.value = await api.get<ContentAssetRow[]>('/content/assets')
+  } catch {
+    /* 素材列表失败不阻断编辑 */
   }
 }
 
@@ -316,7 +472,7 @@ async function loadCompanies() {
 }
 
 onMounted(async () => {
-  await load()
+  await Promise.all([load(), loadAssets()])
   await loadCompanies()
 })
 </script>
@@ -342,6 +498,58 @@ onMounted(async () => {
   flex-wrap: wrap;
   gap: 6px;
 }
+.body-editor {
+  width: 100%;
+}
+.body-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.file-input {
+  display: none;
+}
+.asset-strip {
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+}
+.asset-strip-title {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 6px;
+}
+.asset-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 6px 0;
+  padding: 4px 8px 4px 4px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  vertical-align: middle;
+}
+.asset-thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+}
+.asset-meta {
+  display: flex;
+  flex-direction: column;
+  max-width: 160px;
+}
+.asset-name {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .preview-subject {
   font-weight: 600;
   margin-bottom: 8px;
@@ -365,5 +573,10 @@ onMounted(async () => {
   font-family: inherit;
   font-size: 13px;
   line-height: 1.6;
+}
+.preview-html img {
+  max-width: 100%;
+  height: auto;
+  margin: 6px 0;
 }
 </style>

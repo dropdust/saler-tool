@@ -11,10 +11,11 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Query, Session
 
+from saler.core.content.email_content import prepare_email_content
 from saler.core.errors import Duplicate, NotFound, ValidationFailed
 from saler.db.models import Channel
 from saler.providers.errors import ProviderError
-from saler.providers.mail.base import OutgoingMail
+from saler.providers.mail.base import Attachment, InlineImage, OutgoingMail
 from saler.providers.registry import registry
 from saler.security.redact import register_secret_value, scrub_text
 
@@ -244,7 +245,16 @@ def _perform_send(db: Session, channel: Channel, *, send_call) -> dict:
     return {"ok": True, "message_id": result.message_id}
 
 
-def _identity_mail(channel: Channel, *, to: str, subject: str, body_text: str) -> OutgoingMail:
+def _identity_mail(
+    channel: Channel,
+    *,
+    to: str,
+    subject: str,
+    body_text: str,
+    body_html: str | None = None,
+    inline_images: list[InlineImage] | None = None,
+    attachments: list[Attachment] | None = None,
+) -> OutgoingMail:
     identity = channel.identity or {}
     return OutgoingMail(
         from_name=identity.get("from_name") or "",
@@ -253,7 +263,9 @@ def _identity_mail(channel: Channel, *, to: str, subject: str, body_text: str) -
         to=to,
         subject=subject,
         body_text=body_text,
-        body_html=f"<p>{body_text}</p>",
+        body_html=body_html if body_html is not None else f"<p>{body_text}</p>",
+        inline_images=list(inline_images or []),
+        attachments=list(attachments or []),
     )
 
 
@@ -280,19 +292,47 @@ def send_content_test(
     *,
     to: str,
     subject: str,
-    body_text: str,
+    body_text: str | None = None,
     body_html: str | None = None,
+    body_md: str | None = None,
+    inline_images: list[InlineImage] | None = None,
+    attachments: list[Attachment] | None = None,
+    data_dir=None,
 ) -> dict:
     """内容版本测试发送（FR-039）：渲染后的真实内容，试发与正式发送走同一适配器接口。"""
     if channel.channel_type == "email":
-        identity_mail = _identity_mail(channel, to=to, subject=subject or "（无主题）", body_text=body_text)
-        if body_html:
-            identity_mail.body_html = body_html
-        return _perform_send(
+        resolved_text = body_text or ""
+        resolved_html = body_html
+        resolved_images = list(inline_images or [])
+        resolved_attachments = list(attachments or [])
+        warnings: list[str] = []
+        if body_md is not None and body_html is None:
+            try:
+                prepared = prepare_email_content(db, body_md, data_dir=data_dir)
+            except ValidationFailed as exc:
+                return {"ok": False, "detail": str(exc)}
+            resolved_text = prepared.body_text
+            resolved_html = prepared.body_html
+            resolved_images = prepared.inline_images
+            resolved_attachments = prepared.attachments
+            warnings = prepared.warnings
+        identity_mail = _identity_mail(
+            channel,
+            to=to,
+            subject=subject or "（无主题）",
+            body_text=resolved_text,
+            body_html=resolved_html,
+            inline_images=resolved_images,
+            attachments=resolved_attachments,
+        )
+        outcome = _perform_send(
             db, channel, send_call=lambda adapter: adapter.send(message=identity_mail)
         )
+        if warnings:
+            outcome["warnings"] = warnings
+        return outcome
     identity = channel.identity or {}
-    text = f"{subject} {body_text}".strip() if subject else body_text
+    text = f"{subject} {body_text}".strip() if subject else (body_text or "")
     return _perform_send(
         db,
         channel,

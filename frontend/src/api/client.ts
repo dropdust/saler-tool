@@ -41,6 +41,17 @@ function buildQuery(params?: Record<string, unknown>): string {
   return s ? `?${s}` : ''
 }
 
+async function parseResponse<T>(resp: Response): Promise<T> {
+  const data = resp.status === 204 ? null : await resp.json().catch(() => null)
+  if (!resp.ok) {
+    const code = (data && data.code) || 'http_error'
+    const message = (data && data.message) || `请求失败（HTTP ${resp.status}）`
+    ElMessage.error(message)
+    throw new ApiError(code, message, data?.details ?? null)
+  }
+  return data as T
+}
+
 async function request<T>(
   method: string,
   path: string,
@@ -55,14 +66,19 @@ async function request<T>(
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const data = resp.status === 204 ? null : await resp.json().catch(() => null)
-  if (!resp.ok) {
-    const code = (data && data.code) || 'http_error'
-    const message = (data && data.message) || `请求失败（HTTP ${resp.status}）`
-    ElMessage.error(message)
-    throw new ApiError(code, message, data?.details ?? null)
-  }
-  return data as T
+  return parseResponse<T>(resp)
+}
+
+/** multipart 上传：不手动设置 Content-Type，由浏览器生成 boundary。 */
+async function uploadRequest<T>(path: string, form: FormData): Promise<T> {
+  const resp = await fetch(`/api/v1${path}`, {
+    method: 'POST',
+    headers: {
+      'X-App-Token': appToken,
+    },
+    body: form,
+  })
+  return parseResponse<T>(resp)
 }
 
 export const api = {
@@ -71,6 +87,7 @@ export const api = {
     request<T>('POST', path, body, params),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
   del: <T>(path: string) => request<T>('DELETE', path),
+  upload: <T>(path: string, form: FormData) => uploadRequest<T>(path, form),
 }
 
 /** SSE（EventSource 无法带请求头，令牌走查询参数）。 */

@@ -255,6 +255,18 @@ export interface ContentVariantRow {
   updated_at: string | null
 }
 
+export interface ContentAssetRow {
+  id: number
+  filename: string
+  mime: string
+  size_bytes: number
+  size?: number
+  sha256: string
+  url: string
+  markdown: string
+  created_at: string | null
+}
+
 export interface ContentThemeRow {
   id: number
   name: string

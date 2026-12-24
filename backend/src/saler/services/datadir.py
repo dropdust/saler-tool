@@ -15,7 +15,7 @@ from platformdirs import user_data_dir
 APP_NAME = "saler-tool"
 MIN_FREE_BYTES = 200 * 1024 * 1024  # 200 MB
 
-_SUBDIRS = ("backups", "exports", "logs", "secrets")
+_SUBDIRS = ("backups", "exports", "logs", "secrets", "assets/email")
 
 
 def default_data_dir() -> Path:

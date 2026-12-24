@@ -35,6 +35,7 @@ hiddenimports = [
     "sse_starlette",
     "sse_starlette.sse",
     "openpyxl",
+    "python_multipart",
     "sqlalchemy.dialects.sqlite",
     "keyring.backends.SecretService",
     "keyring.backends.macOS",

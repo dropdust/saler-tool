@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from saler.core.content.match import choose_variant
-from saler.core.content.render import parse_variables, render
+from saler.core.content.render import EmailBodyParts, parse_variables, render, render_email_body
 
 # ---------- 渲染 ----------
 
@@ -72,3 +72,72 @@ def test_fixed_language_missing_uses_fallback():
 
 def test_empty_variants_returns_none():
     assert choose_variant({}, customer_lang="en") == (None, None, False)
+
+
+# ---------- 正文图片渲染（010-email-inline-images） ----------
+
+
+class TestRenderEmailBody:
+    def test_variables_and_inline_image_are_rendered(self):
+        parts = render_email_body(
+            "Hello {{company_name}}\n![样品图](asset:7)", {"company_name": "Acme"}
+        )
+        assert isinstance(parts, EmailBodyParts)
+        assert parts.text == "Hello Acme\n[图片: 样品图]"
+        assert "<br" in parts.html
+        assert len(parts.images) == 1
+        image = parts.images[0]
+        assert image.asset_id == 7
+        assert image.alt == "样品图"
+        assert image.cid
+        assert f'src="cid:{image.cid}"' in parts.html
+        assert 'alt="样品图"' in parts.html
+        assert parts.warnings == []
+
+    def test_multiple_images_get_distinct_cids_and_duplicates_reuse_cid(self):
+        parts = render_email_body("![a](asset:1)\n![b](asset:2)", {})
+        assert [image.asset_id for image in parts.images] == [1, 2]
+        assert len({image.cid for image in parts.images}) == 2
+        assert parts.html.count("cid:") == 2
+
+        duplicate = render_email_body("![a](asset:1)\n![again](asset:1)", {})
+        assert len(duplicate.images) == 1
+        assert duplicate.html.count("cid:") == 2
+        assert duplicate.text.count("[图片:") == 2
+
+    def test_html_escapes_body_and_alt(self):
+        parts = render_email_body(
+            'Hi <script>alert(1)</script> & {{x}}\n![<b>a</b>](asset:1)', {"x": '"q"'}
+        )
+        assert "<script" not in parts.html
+        assert "&lt;script&gt;" in parts.html
+        assert "&amp;" in parts.html
+        assert "&quot;q&quot;" in parts.html
+        assert 'alt="&lt;b&gt;a&lt;/b&gt;"' in parts.html
+
+    def test_external_markdown_image_is_not_embedded(self):
+        parts = render_email_body("![ext](https://example.com/a.png)", {})
+        assert parts.images == []
+        assert "<img" not in parts.html
+        assert "![ext](https://example.com/a.png)" in parts.text
+        assert "https://example.com/a.png" in parts.html
+
+    def test_missing_asset_keeps_alt_text_and_warns(self):
+        parts = render_email_body(
+            "Hello\n![丢失图](asset:42)", {}, asset_exists=lambda asset_id: asset_id != 42
+        )
+        assert parts.images == []
+        assert "<img" not in parts.html
+        assert "丢失图" in parts.html
+        assert "[图片: 丢失图]" in parts.text
+        assert any("42" in warning for warning in parts.warnings)
+
+    def test_variable_warnings_are_preserved(self):
+        parts = render_email_body("{{missing_var}} ![a](asset:1)", {})
+        assert any("missing_var" in warning for warning in parts.warnings)
+
+    def test_preview_uses_asset_raw_url_and_escapes_alt_attribute(self):
+        parts = render_email_body('![a"b](asset:3)', {}, preview=True)
+        assert 'src="/api/v1/content/assets/3/raw"' in parts.html
+        assert 'alt="a&quot;b"' in parts.html
+        assert "cid:" not in parts.html

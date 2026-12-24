@@ -22,6 +22,24 @@ from saler.security.redact import register_secret_value, scrub_text
 SECURITY_MODES = ("ssl", "starttls", "plain")
 
 
+def _split_content_type(content_type: str | None) -> tuple[str, str]:
+    raw = (content_type or "").split(";", 1)[0].strip().lower()
+    if "/" not in raw:
+        return "application", "octet-stream"
+    maintype, subtype = raw.split("/", 1)
+    return (maintype or "application", subtype or "octet-stream")
+
+
+def _as_bool(value, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "0", "false", "no", "off")
+    return bool(value)
+
+
 class SmtpMailSender:
     """SMTP 发送器：verify（连通+认证）/ send / send_limit_hint。"""
 
@@ -38,6 +56,7 @@ class SmtpMailSender:
         reply_to: str | None = None,
         limit_hint: int | None = None,
         timeout_s: float = 60,
+        attach_inline_images: bool = True,
         smtp_class=None,
     ) -> None:
         self.host = host
@@ -50,6 +69,7 @@ class SmtpMailSender:
         self.reply_to = reply_to
         self.limit_hint = limit_hint
         self.timeout_s = timeout_s
+        self.attach_inline_images = bool(attach_inline_images)
         self._smtp_class = smtp_class or aiosmtplib.SMTP
         register_secret_value(secret)  # 任何异常文本中的密钥都将被脱敏
 
@@ -121,12 +141,55 @@ class SmtpMailSender:
             msg["Reply-To"] = reply_to
         for key, value in (m.headers or {}).items():
             msg[key] = value
-        if m.body_html and not m.body_text:
-            msg.set_content(m.body_html, subtype="html")
+
+        has_inline = bool(m.inline_images)
+        if not has_inline:
+            # 无内嵌图片：保持原有结构不变
+            if m.body_html and not m.body_text:
+                msg.set_content(m.body_html, subtype="html")
+            else:
+                msg.set_content(m.body_text or "")
+                if m.body_html:
+                    msg.add_alternative(m.body_html, subtype="html")
         else:
+            # 纯文本 + HTML alternative；HTML part 转为 multipart/related 挂 CID 内嵌图
             msg.set_content(m.body_text or "")
-            if m.body_html:
-                msg.add_alternative(m.body_html, subtype="html")
+            msg.add_alternative(m.body_html or "", subtype="html")
+            html_part = msg.get_payload()[1]
+            for image in m.inline_images:
+                maintype, subtype = _split_content_type(image.content_type)
+                cid = image.cid if image.cid.startswith("<") else f"<{image.cid}>"
+                related_kwargs: dict = {
+                    "cid": cid,
+                    "disposition": "inline",
+                }
+                if image.filename:
+                    related_kwargs["filename"] = image.filename
+                html_part.add_related(
+                    image.data, maintype=maintype, subtype=subtype, **related_kwargs
+                )
+
+        attachments = list(m.attachments or [])
+        duplicate_inline = has_inline and self.attach_inline_images
+        if attachments or duplicate_inline:
+            msg.make_mixed()
+            if duplicate_inline:
+                for image in m.inline_images:
+                    maintype, subtype = _split_content_type(image.content_type)
+                    msg.add_attachment(
+                        image.data,
+                        maintype=maintype,
+                        subtype=subtype,
+                        filename=image.filename or f"inline.{subtype}",
+                    )
+            for attachment in attachments:
+                maintype, subtype = _split_content_type(attachment.content_type)
+                msg.add_attachment(
+                    attachment.data,
+                    maintype=maintype,
+                    subtype=subtype,
+                    filename=attachment.filename or "attachment",
+                )
         return msg
 
     def _map_exception(self, exc: Exception) -> ProviderError:
@@ -172,6 +235,7 @@ def create_smtp_sender(
         from_addr=identity.get("from_addr") or config.get("username") or "",
         reply_to=identity.get("reply_to"),
         limit_hint=config.get("send_limit_hint"),
+        attach_inline_images=_as_bool(config.get("attach_inline_images"), True),
     )
 
 
@@ -200,6 +264,11 @@ MANIFEST = ProviderManifest(
             "send_limit_hint": {
                 "type": "integer",
                 "title": "服务商建议日上限（可选）",
+            },
+            "attach_inline_images": {
+                "type": "boolean",
+                "title": "内嵌图片同时作为普通附件",
+                "default": True,
             },
         },
         "required": ["host", "port", "username", "secret"],

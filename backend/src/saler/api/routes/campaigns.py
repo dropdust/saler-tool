@@ -145,9 +145,12 @@ async def _start_round(request: Request, db: Session, campaign_id: int, round_no
         params={"round_no": round_no},
     )
     session_factory = request.app.state.session_factory
+    data_dir = request.app.state.data_dir
     manager.start(
         job_id,
-        lambda ctx: engine.run_campaign_round(ctx, session_factory, campaign_id, round_no),
+        lambda ctx: engine.run_campaign_round(
+            ctx, session_factory, campaign_id, round_no, data_dir=data_dir
+        ),
     )
     campaign_service.log_campaign_event(
         db, campaign, f"启动第 {round_no} 轮发送（任务 #{job_id}）"
@@ -256,9 +259,12 @@ async def retry_records(
         params={"round_no": round_no, "retry": True},
     )
     session_factory = request.app.state.session_factory
+    data_dir = request.app.state.data_dir
     manager.start(
         job_id,
-        lambda ctx: engine.run_campaign_round(ctx, session_factory, campaign_id, round_no),
+        lambda ctx: engine.run_campaign_round(
+            ctx, session_factory, campaign_id, round_no, data_dir=data_dir
+        ),
     )
     return {"reset": reset, "job_id": job_id}
 
@@ -281,8 +287,18 @@ def export_report(campaign_id: int, request: Request, db: Session = Depends(get_
 
 @router.post("/{campaign_id}/test-send")
 def test_send(
-    campaign_id: int, payload: TestSendRequest, db: Session = Depends(get_session)
+    campaign_id: int,
+    payload: TestSendRequest,
+    request: Request,
+    db: Session = Depends(get_session),
 ) -> dict:
     """试发（FR-053）：渲染真实内容发给自己，不写台账、不占额度。"""
     campaign = campaign_service.get_campaign(db, campaign_id)
-    return engine.test_send(db, campaign, n=payload.n, to=payload.to, to_self=payload.to_self)
+    return engine.test_send(
+        db,
+        campaign,
+        n=payload.n,
+        to=payload.to,
+        to_self=payload.to_self,
+        data_dir=request.app.state.data_dir,
+    )

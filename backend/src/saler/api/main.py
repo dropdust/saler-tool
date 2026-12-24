@@ -97,6 +97,14 @@ def create_app(
     app.state.token = app_token
     app.state.job_manager = job_manager or JobManager(session_factory)
     app.state.data_dir = data_dir
+    # 启动时确保图片素材目录存在（010-email-inline-images；失败不阻断启动，上传时会再次创建）
+    if data_dir is not None:
+        try:
+            from saler.core.content.assets import ensure_asset_dir
+
+            ensure_asset_dir(data_dir)
+        except Exception:  # noqa: BLE001
+            logger.warning("确保图片素材目录失败（忽略，上传时会重试）：{}", data_dir)
     # 启动对账（005-T246）：进程退出遗留的非终态任务 → interrupted（只改状态、绝不自动重放）。
     # 四个入口（桌面 / --server / dev / 测试）都经本工厂，故此处覆盖即可。
     try:

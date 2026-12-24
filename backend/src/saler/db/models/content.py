@@ -36,6 +36,19 @@ class ContentVariant(Base, TimestampMixin):
     current_version_id: Mapped[int | None] = mapped_column()
 
 
+class ContentAsset(Base):
+    """邮件正文图片素材（010-email-inline-images）：元数据入库，文件存数据目录。"""
+
+    __tablename__ = "content_asset"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    mime: Mapped[str] = mapped_column(String(100))
+    size_bytes: Mapped[int] = mapped_column()
+    sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class ContentVersion(Base):
     __tablename__ = "content_version"
     __table_args__ = (UniqueConstraint("variant_id", "version_no"),)

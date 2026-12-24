@@ -7,7 +7,7 @@ from saler.db.models.channels_campaigns import (
     Channel,
     SendRecord,
 )
-from saler.db.models.content import ContentTheme, ContentVariant, ContentVersion
+from saler.db.models.content import ContentAsset, ContentTheme, ContentVariant, ContentVersion
 from saler.db.models.graph import GraphEdge, GraphNode, NodeTerm
 from saler.db.models.leads import Company, Contact, CrawlJob, Domain, ExclusionRule, Suppression
 from saler.db.models.seeds import DomainSeedHit, Seed, ValidationRecord
@@ -30,6 +30,7 @@ __all__ = [
     "Channel",
     "Company",
     "Contact",
+    "ContentAsset",
     "ContentTheme",
     "ContentVariant",
     "ContentVersion",
