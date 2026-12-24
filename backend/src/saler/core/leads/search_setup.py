@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from sqlalchemy.orm import Session
 
 import saler.providers.search  # noqa: F401  # 导入包即注册全部 manifest（约定）
@@ -9,6 +11,17 @@ from saler.core.leads.search_stats import RecordingSearchAdapter, SearchStatsRec
 from saler.db.models import SearchProvider
 from saler.providers.registry import registry
 from saler.providers.search.failover import SearchFailover
+
+
+def _daily_limit_reached(row: SearchProvider) -> bool:
+    """渠道配置了每日上限且今日用量已达上限时返回 True（011）。"""
+    limit = int((row.params or {}).get("daily_limit") or 0)
+    if limit <= 0:
+        return False
+    today = datetime.now(UTC).date().isoformat()
+    if row.used_today_date != today:
+        return False
+    return (row.used_today or 0) >= limit
 
 
 def resolve_search_chain(db: Session, config=None, session_factory=None) -> SearchFailover | None:
@@ -26,6 +39,8 @@ def resolve_search_chain(db: Session, config=None, session_factory=None) -> Sear
     recorder = SearchStatsRecorder(session_factory)
     providers = []
     for row in rows:
+        if _daily_limit_reached(row):
+            continue
         manifest = registry.get("search", row.type_key)
         if manifest is None or manifest.factory is None:
             continue
